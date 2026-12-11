@@ -1,3 +1,4 @@
+using Microsoft.Extensions.FileProviders;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -13,8 +14,29 @@ using System.Text.Json.Serialization;
 // Run: dotnet run --project Server/RimConnect.Server --urls http://localhost:8080
 
 var builder = WebApplication.CreateSlimBuilder(args);
+builder.Services.AddCors();
 builder.WebHost.UseUrls(builder.Configuration["Urls"] ?? "http://localhost:8080");
+builder.WebHost.UseKestrelHttpsConfiguration();
 var app = builder.Build();
+
+app.UseCors(policy => policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
+
+// Serve the Twitch extension front-end (panel/config/live) from ../Extension
+// so local testing needs a single origin. Override with RIMCONNECT_EXTENSION_ROOT.
+string? extensionRoot = Environment.GetEnvironmentVariable("RIMCONNECT_EXTENSION_ROOT");
+if (string.IsNullOrEmpty(extensionRoot))
+{
+    var dir = new DirectoryInfo(Directory.GetCurrentDirectory());
+    while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "Extension"))) dir = dir.Parent;
+    extensionRoot = dir != null ? Path.Combine(dir.FullName, "Extension") : null;
+}
+if (extensionRoot != null && Directory.Exists(extensionRoot))
+{
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(Path.GetFullPath(extensionRoot))
+    });
+}
 
 string modSecret = Environment.GetEnvironmentVariable("RIMCONNECT_MOD_SECRET") ?? "dev-secret-change-me";
 string jwtKey = Environment.GetEnvironmentVariable("RIMCONNECT_JWT_KEY") ?? "dev-only-key-change-me";
@@ -48,6 +70,65 @@ bool TokenValid(HttpRequest req)
 bool IsDev(HttpRequest req) => req.Headers["X-Dev-Key"].ToString() == devKey;
 
 app.MapGet("/health", () => Results.Ok(new { ok = true, commands = store.QueueCount, validCommands = store.ValidCount }));
+
+// ---- Twitch extension auth -------------------------------------------------
+// Extension JWTs are HS256-signed by Twitch with the extension secret
+// (base64-encoded in the dev console). RIMCONNECT_TWITCH_EXT_SECRET holds it.
+
+static bool VerifyHs256Jwt(string token, byte[] key, out JsonDocument? payload)
+{
+    payload = null;
+    var parts = token.Split('.');
+    if (parts.Length != 3) return false;
+    static string B64UrlDecodeToString(string s)
+    {
+        string b64 = s.Replace('-', '+').Replace('_', '/');
+        b64 = b64.PadRight(b64.Length + ((4 - b64.Length % 4) % 4), '=');
+        return Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+    }
+    using var hmac = new HMACSHA256(key);
+    string expected = Convert.ToBase64String(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{parts[0]}.{parts[1]}"))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    if (!CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(parts[2]))) return false;
+    try
+    {
+        payload = JsonDocument.Parse(B64UrlDecodeToString(parts[1]));
+        if (payload.RootElement.TryGetProperty("exp", out var expEl) &&
+            expEl.GetInt64() < DateTimeOffset.UtcNow.ToUnixTimeSeconds())
+        {
+            payload.Dispose();
+            payload = null;
+            return false;
+        }
+        return true;
+    }
+    catch { payload?.Dispose(); payload = null; return false; }
+}
+
+app.MapGet("/twitch/whoami", (HttpRequest req) =>
+{
+    string? extSecretB64 = Environment.GetEnvironmentVariable("RIMCONNECT_TWITCH_EXT_SECRET");
+    if (string.IsNullOrEmpty(extSecretB64))
+        return Results.Json(new { error = "RIMCONNECT_TWITCH_EXT_SECRET not configured" }, statusCode: 503);
+    string auth = req.Headers.Authorization.ToString();
+    if (!auth.StartsWith("Bearer ")) return Results.Unauthorized();
+    byte[] key;
+    try { key = Convert.FromBase64String(extSecretB64); }
+    catch { return Results.Json(new { error = "ext secret is not valid base64" }, statusCode: 500); }
+    if (!VerifyHs256Jwt(auth["Bearer ".Length..], key, out var payload) || payload == null)
+        return Results.Unauthorized();
+    using (payload)
+    {
+        var root = payload.RootElement;
+        string? Get(string name) => root.TryGetProperty(name, out var v) ? v.ToString() : null;
+        return Results.Ok(new
+        {
+            channel_id = Get("channel_id"),
+            opaque_user_id = Get("opaque_user_id"),
+            user_id = Get("user_id"),
+            role = Get("role")
+        });
+    }
+});
 
 // ---- Mod contract -------------------------------------------------------
 

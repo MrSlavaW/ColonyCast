@@ -1,0 +1,60 @@
+// ColonyCast extension shared client code.
+// In production the extension assets are hosted by Twitch CDN and this constant
+// must point at the public EBS origin. During local testing the EBS server
+// serves these files itself, so same-origin relative calls are used.
+window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
+
+(function () {
+  var state = { token: null, channelId: null, userId: null, role: null, ready: false };
+
+  function el(id) { return document.getElementById(id); }
+
+  function setStatus(text, ok) {
+    var s = el('status');
+    if (!s) return;
+    s.textContent = text;
+    s.className = 'status ' + (ok ? 'ok' : 'warn');
+  }
+
+  function authFetch(path, options) {
+    options = options || {};
+    options.headers = Object.assign({}, options.headers, {
+      'Authorization': 'Bearer ' + state.token
+    });
+    return fetch(window.COLONYCAST_EBS_BASE + path, options);
+  }
+
+  function refreshWhoAmI() {
+    if (!state.token) return;
+    authFetch('/twitch/whoami')
+      .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+      .then(function (data) {
+        state.userId = data.opaque_user_id || data.user_id;
+        state.role = data.role;
+        setStatus('Connected to ColonyCast backend (role: ' + state.role + ')', true);
+        if (el('whoami')) el('whoami').textContent = JSON.stringify(data, null, 2);
+      })
+      .catch(function (err) {
+        setStatus('Backend auth failed: ' + err.message + ' (is the EBS running and TWITCH_EXT_SECRET set?)', false);
+      });
+  }
+
+  if (typeof Twitch === 'undefined' || !Twitch.ext) {
+    setStatus('Open this page from the Twitch channel (Extension Helper not found).', false);
+    return;
+  }
+
+  Twitch.ext.onAuthorize(function (auth) {
+    state.token = auth.token;
+    state.channelId = auth.channelId;
+    state.ready = true;
+    if (el('channel')) el('channel').textContent = auth.channelId;
+    refreshWhoAmI();
+  });
+
+  Twitch.ext.onContext(function (context) {
+    if (context.channelId && el('channel')) el('channel').textContent = context.channelId;
+  });
+
+  window.ColonyCast = { state: state, authFetch: authFetch, setStatus: setStatus, refreshWhoAmI: refreshWhoAmI };
+})();

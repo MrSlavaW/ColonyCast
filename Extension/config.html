@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ColonyCast setup</title>
+  <link rel="stylesheet" href="assets/style.css" />
+  <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
+</head>
+<body>
+  <h1>ColonyCast setup</h1>
+  <div id="status" class="status warn">Waiting for Twitch authorization…</div>
+  <div class="card">
+    <div>Channel ID: <span id="channel">—</span></div>
+    <p class="muted">Mod pairing secret will be issued by the backend pairing endpoint (next step).
+    Paste it into RimConnect Fork mod settings together with the server URL, then click Connect.</p>
+    <pre id="whoami">—</pre>
+  </div>
+  <script src="assets/extension.js"></script>
+</body>
+</html>

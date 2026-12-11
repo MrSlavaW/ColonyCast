@@ -1,0 +1,10 @@
+body { font-family: sans-serif; background: #18181b; color: #efeff1; margin: 12px; }
+h1 { font-size: 18px; margin: 0 0 8px; }
+.status { padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 13px; }
+.status.ok { background: #123d1e; }
+.status.warn { background: #3d2c12; }
+pre { background: #0e0e10; padding: 8px; border-radius: 6px; overflow: auto; font-size: 11px; }
+button { background: #9147ff; color: #fff; border: 0; padding: 8px 12px; border-radius: 6px; cursor: pointer; }
+button:disabled { background: #3f3f46; cursor: default; }
+.card { border: 1px solid #2f2f35; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
+.muted { color: #adadb8; font-size: 12px; }

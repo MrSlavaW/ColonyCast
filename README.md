@@ -23,7 +23,7 @@ Notes:
 - Debug builds default to `http://localhost:8080/`; Release builds default to a placeholder URL — always set Server URL in mod settings for now.
 - Upstream Workshop `PublishedFileId.txt` was removed; this fork needs its own Workshop item before publishing.
 
-Roadmap: Twitch extension (panel/overlay/live-config) + EBS auth/PubSub (extension-first, no Affiliate needed), then Channel Points via EventSub, localization en/ru, public release.
+Roadmap: Twitch extension "ColonyCast" (panel/config/live front-end in `Extension/`, EBS JWT verification done; polls/loyalty/PubSub next), then Channel Points via EventSub, localization en/ru, public release. See `Extension/README.md` for local testing on your own channel.
 
 ---
 
