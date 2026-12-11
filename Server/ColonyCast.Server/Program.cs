@@ -51,6 +51,14 @@ string dbPath = Environment.GetEnvironmentVariable("COLONYCAST_DB_PATH")
     ?? Path.Combine(Directory.GetCurrentDirectory(), "colonycast.db");
 var store = new ServerStore(dbPath);
 
+// Twitch PubSub publisher (optional; needs client id + extension secret).
+// Owner id defaults to the target channel id, which is correct while the
+// developer and broadcaster are the same account (dev/single-channel case).
+var pubsub = new PubSubSender(
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID"),
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_OWNER_ID"),
+    extSecretB64);
+
 // ---- JWT helpers -----------------------------------------------------------
 
 static string B64Url(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -194,6 +202,7 @@ app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
         int status = result.Error == "cooldown" ? 429 : 400;
         return Results.Json(new { error = result.Error, message = result.Message, retryAfterMs = result.RetryAfterMs }, statusCode: status);
     }
+    pubsub.Publish(u.ChannelId, new { type = "store_purchase", actionHash = body.actionHash, amount });
     return Results.Ok(new { balance = result.Balance, queued = result.Queued });
 });
 
@@ -212,6 +221,7 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
     if (body == null || string.IsNullOrWhiteSpace(body.question) || body.options == null || body.options.Count < 2)
         return Results.BadRequest(new { error = "question and at least 2 options required" });
     var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options);
+    pubsub.Publish(u.ChannelId, new { type = "poll", poll = PollView.From(poll) });
     return Results.Ok(new { poll = PollView.From(poll) });
 });
 
@@ -225,6 +235,7 @@ app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
     if (body.optionIndex < 0 || body.optionIndex >= poll.Options.Count) return Results.BadRequest(new { error = "optionIndex out of range" });
     poll.Vote(u.OpaqueId, body.optionIndex);
     store.Channel(u.ChannelId).PersistVote(poll, u.OpaqueId, body.optionIndex);
+    pubsub.Publish(u.ChannelId, new { type = "poll_vote", poll = PollView.From(poll) });
     return Results.Ok(new { poll = PollView.From(poll) });
 });
 
@@ -236,6 +247,7 @@ app.MapPost("/twitch/polls/{id:guid}/close", (Guid id, HttpRequest req) =>
     var poll = ch.FindPoll(id);
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
     var result = ch.ClosePoll(poll);
+    pubsub.Publish(u.ChannelId, new { type = "poll_closed", result });
     return Results.Ok(new { result });
 });
 
@@ -345,6 +357,142 @@ app.MapGet("/dev/state", (HttpRequest req) =>
 });
 
 app.Run();
+
+// ---- Twitch PubSub publisher -------------------------------------------------
+// Sends extension broadcast messages via Helix POST /extensions/pubsub.
+// Auth: JWT signed with the extension shared secret, role "external".
+// Twitch allows 1 message/second/channel and 5 KB/message — votes are dropped
+// when throttled (clients also poll as fallback), other events are coalesced
+// into a one-slot pending queue flushed when the interval elapses.
+
+public sealed class PubSubSender
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly object _lock = new();
+    private readonly Dictionary<string, DateTime> _lastPublishUtc = new();
+    private readonly Dictionary<string, string> _pending = new();
+    private readonly string? _clientId;
+    private readonly string? _ownerId;
+    private readonly byte[]? _key;
+    private bool _warnedDisabled;
+
+    public PubSubSender(string? clientId, string? ownerId, string? extSecretB64)
+    {
+        _clientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId;
+        _ownerId = string.IsNullOrWhiteSpace(ownerId) ? null : ownerId;
+        if (!string.IsNullOrEmpty(extSecretB64))
+        {
+            try { _key = Convert.FromBase64String(extSecretB64); }
+            catch { _key = null; }
+        }
+    }
+
+    public bool Enabled => _clientId != null && _key != null;
+
+    public void Publish(string channelId, object payload)
+    {
+        if (!Enabled)
+        {
+            if (!_warnedDisabled)
+            {
+                _warnedDisabled = true;
+                Console.WriteLine("[pubsub] disabled (COLONYCAST_TWITCH_CLIENT_ID / COLONYCAST_TWITCH_EXT_SECRET not configured); clients will use polling fallback.");
+            }
+            return;
+        }
+        string json = JsonSerializer.Serialize(payload);
+        if (json.Length > 4800) return; // stay under the 5 KB message limit
+        bool isVote = json.Contains("\"poll_vote\"");
+
+        string? toSendNow = null;
+        TimeSpan wait = TimeSpan.Zero;
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow;
+            if (!_lastPublishUtc.TryGetValue(channelId, out var last) || (now - last) >= TimeSpan.FromSeconds(1))
+            {
+                _lastPublishUtc[channelId] = now;
+                toSendNow = json;
+            }
+            else if (!isVote)
+            {
+                _pending[channelId] = json; // latest non-vote event wins
+                wait = TimeSpan.FromSeconds(1) - (now - last);
+            }
+            // vote events while throttled are dropped (polling fallback covers them)
+        }
+
+        if (toSendNow != null)
+        {
+            _ = SendAsync(channelId, toSendNow);
+        }
+        else if (wait > TimeSpan.Zero)
+        {
+            _ = FlushPendingLaterAsync(channelId, wait);
+        }
+    }
+
+    private async Task FlushPendingLaterAsync(string channelId, TimeSpan delay)
+    {
+        try
+        {
+            await Task.Delay(delay).ConfigureAwait(false);
+            string? pending;
+            lock (_lock)
+            {
+                if (!_pending.TryGetValue(channelId, out pending)) return;
+                _pending.Remove(channelId);
+                _lastPublishUtc[channelId] = DateTime.UtcNow;
+            }
+            await SendAsync(channelId, pending).ConfigureAwait(false);
+        }
+        catch { /* pubsub is best-effort; polling fallback covers failures */ }
+    }
+
+    private async Task SendAsync(string channelId, string messageJson)
+    {
+        try
+        {
+            static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            static string B64B(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            long exp = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+            string owner = _ownerId ?? channelId;
+            string header = B64("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
+            string payload = B64($"{{\"exp\":{exp},\"user_id\":\"{owner}\",\"role\":\"external\"}}");
+            using var hmac = new HMACSHA256(_key!);
+            string sig = B64B(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{header}.{payload}")));
+            string jwt = $"{header}.{payload}.{sig}";
+
+            var body = new PubSubSendBody
+            {
+                broadcaster_id = channelId,
+                is_global_broadcast = false,
+                message = messageJson
+            };
+            using var req = new HttpRequestMessage(HttpMethod.Post, "https://api.twitch.tv/helix/extensions/pubsub");
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", jwt);
+            req.Headers.Add("Client-Id", _clientId);
+            req.Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+            using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                string detail = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                Console.WriteLine($"[pubsub] publish to {channelId} failed: {(int)resp.StatusCode} {detail[..Math.Min(200, detail.Length)]}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[pubsub] publish to {channelId} error: {ex.Message}");
+        }
+    }
+
+    private sealed class PubSubSendBody
+    {
+        public string? broadcaster_id { get; set; }
+        public bool is_global_broadcast { get; set; }
+        public string? message { get; set; }
+    }
+}
 
 // ---- DTOs --------------------------------------------------------------------
 

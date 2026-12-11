@@ -69,5 +69,21 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
     if (context.channelId && el('channel')) el('channel').textContent = context.channelId;
   });
 
-  window.ColonyCast = { state: state, authFetch: authFetch, setStatus: setStatus, refreshWhoAmI: refreshWhoAmI };
+  // PubSub broadcast subscription (server pushes poll/store events).
+  // Pages register handlers via ColonyCast.onBroadcast(fn); polling remains as fallback.
+  state.broadcastHandlers = [];
+  function onBroadcast(fn) { if (typeof fn === 'function') state.broadcastHandlers.push(fn); }
+  if (typeof Twitch.ext.listen === 'function') {
+    try {
+      Twitch.ext.listen('broadcast', function (target, content) {
+        var data = content;
+        try { data = JSON.parse(content); } catch (e) { /* keep raw string */ }
+        state.broadcastHandlers.forEach(function (h) { h(data, target); });
+      });
+    } catch (err) {
+      console.log('[ColonyCast] broadcast subscription unavailable:', err);
+    }
+  }
+
+  window.ColonyCast = { state: state, authFetch: authFetch, setStatus: setStatus, refreshWhoAmI: refreshWhoAmI, onBroadcast: onBroadcast };
 })();

@@ -71,6 +71,14 @@
         onFilterStateChange: function (active) { filterBtn.classList.toggle('has-filter', active); }
       });
 
+      if (window.ColonyCast && window.ColonyCast.onBroadcast) {
+        window.ColonyCast.onBroadcast(function (data) {
+          if (!data || typeof data !== 'object') return;
+          if (data.type === 'poll' || data.type === 'poll_vote' || data.type === 'poll_closed') polls.load();
+          if (data.type === 'store_purchase') store.loadBalance();
+        });
+      }
+
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
