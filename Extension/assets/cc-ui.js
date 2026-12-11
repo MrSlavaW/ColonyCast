@@ -129,10 +129,12 @@ window.ColonyCastUI = (function () {
       opts.lastResultEl.hidden = false;
       var outcome;
       if (res.cancelled) outcome = 'cancelled by moderator';
+      else if (res.winnerLabel) outcome = res.winnerLabel + (res.tie ? ' (tie)' : '');
       else if (res.tie) outcome = 'tie — no winner';
       else if (res.quorumMet === false) outcome = 'not enough votes';
       else if (res.totalVotes === 0) outcome = 'no votes';
-      else outcome = res.winnerLabel;
+      else outcome = 'no winner';
+      if (res.enqueuedCount > 1) outcome += ' · ' + res.enqueuedCount + ' options sent';
       opts.lastResultEl.textContent = 'Last result: ' + res.question + ' → ' + outcome +
         ' (' + res.winnerVotes + '/' + res.totalVotes + ' votes)';
     }

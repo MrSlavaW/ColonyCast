@@ -67,6 +67,13 @@
       <label>Min. votes / silver
         <input id="minVotes" type="number" min="0" value="0" style="width:72px" />
       </label>
+      <label>On tie
+        <select id="tieSel">
+          <option value="none" selected>Nothing</option>
+          <option value="random">Random winner</option>
+          <option value="all">All tied options</option>
+        </select>
+      </label>
     </div>
 
     <p>
@@ -264,7 +271,8 @@
             options: options,
             durationSeconds: duration,
             minVotes: minVotes,
-            mode: pollMode()
+            mode: pollMode(),
+            tieBehavior: document.getElementById('tieSel').value
           })
         }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
           .then(function (res) {
@@ -285,9 +293,11 @@
           .then(function (res) {
             if (!res.ok) { log('Failed: ' + (res.d.error || '')); return; }
             var r = res.d.result;
-            var outcome = r.cancelled ? 'cancelled' : r.tie ? 'tie — no winner'
+            var outcome = r.cancelled ? 'cancelled'
+              : r.winnerLabel ? r.winnerLabel + (r.tie ? ' (tie)' : '')
+              : r.tie ? 'tie — no winner'
               : r.quorumMet === false ? 'not enough votes/ silver'
-              : r.winnerLabel;
+              : 'no winner';
             log('Result: ' + outcome + ' (' + r.winnerVotes + '/' + r.totalVotes + ')' +
               (r.enqueued ? ' — sent to the game.' : ' — nothing sent.'));
             closeBtn.disabled = true;
