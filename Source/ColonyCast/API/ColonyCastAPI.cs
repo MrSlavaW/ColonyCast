@@ -267,6 +267,25 @@ namespace ColonyCast
             return result?.colonists;
         }
 
+        public static bool BindColonist(string thingId, string userId, string opaqueId, string displayName)
+        {
+            return Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "colonists/bind"))
+                {
+                    request.Content = JsonBody(new ColonistBindRequest
+                    {
+                        thingId = thingId,
+                        userId = userId,
+                        opaqueId = opaqueId,
+                        displayName = displayName,
+                        source = "auto"
+                    });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+        }
+
         public static bool CreateRaffle(string thingId, int durationSeconds)
         {
             return Run(async () =>

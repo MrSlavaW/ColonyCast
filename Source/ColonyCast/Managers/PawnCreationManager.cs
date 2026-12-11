@@ -127,6 +127,7 @@ namespace ColonyCast
                 i++;
             }
 
+            ColonistRegistryComponent.BindSpawnedPawns(pawnList, name);
             return pawnList;
         }
 
@@ -165,6 +166,7 @@ namespace ColonyCast
                 pawnList.Add(newPawn);
                 i++;
             }
+            ColonistRegistryComponent.BindSpawnedPawns(pawnList, name);
             return pawnList;
         }
 
@@ -203,11 +205,12 @@ namespace ColonyCast
                 pawnList.Add(newPawn);
                 i++;
             }
+            ColonistRegistryComponent.BindSpawnedPawns(pawnList, name);
             return pawnList;
         }
 
 
-        public static List<Thing> generateWorstColonists(int amount)
+        public static List<Thing> generateWorstColonists(int amount, string name = null)
         {
             List<Thing> pawnList = new List<Thing>();
 
@@ -246,6 +249,7 @@ namespace ColonyCast
                 pawnList.Add(newPawn);
                 i++;
             }
+            ColonistRegistryComponent.BindSpawnedPawns(pawnList, name);
             return pawnList;
         }
     }

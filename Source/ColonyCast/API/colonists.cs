@@ -33,6 +33,15 @@ namespace ColonyCast
         public int durationSeconds { get; set; }
     }
 
+    public class ColonistBindRequest
+    {
+        public string thingId { get; set; }
+        public string userId { get; set; }
+        public string opaqueId { get; set; }
+        public string displayName { get; set; }
+        public string source { get; set; }
+    }
+
     public class ColonistListResponse
     {
         public int synced { get; set; }

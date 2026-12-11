@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using RimWorld;
 using Verse;
 
@@ -89,6 +90,32 @@ namespace ColonyCast
                 b.opaqueId = row.opaqueId;
                 b.displayName = row.displayName;
                 b.boundSource = row.boundSource;
+            }
+        }
+
+        // Auto-bind freshly spawned purchase pawns to their buyer (called from
+        // PawnCreationManager generators + ItemAction race branch, main thread).
+        // boughtBy is the Twitch opaque id today, or the numeric user id after
+        // Identity Link; "Poll" wins have no single buyer and stay unbound.
+        public static void BindSpawnedPawns(IEnumerable<Thing> things, string boughtBy)
+        {
+            if (string.IsNullOrEmpty(boughtBy) || boughtBy == "Poll") return;
+            var reg = Get();
+            if (reg == null) return;
+            bool numericId = long.TryParse(boughtBy, out _);
+            foreach (var t in things)
+            {
+                if (!(t is Pawn pawn) || !pawn.IsColonist) continue; // animals/goods are not colonists
+                var b = reg.EnsureBinding(pawn.ThingID, pawn.Name?.ToStringFull);
+                b.status = "alive";
+                b.userId = numericId ? boughtBy : null;
+                b.opaqueId = numericId ? null : boughtBy;
+                b.displayName = boughtBy;
+                b.boundSource = "auto";
+                string thingId = pawn.ThingID;
+                string userId = b.userId;
+                string opaqueId = b.opaqueId;
+                Task.Run(() => ColonyCastAPI.BindColonist(thingId, userId, opaqueId, boughtBy));
             }
         }
 

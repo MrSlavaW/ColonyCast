@@ -27,7 +27,7 @@ namespace ColonyCast
             {
                 notificationMessage = $"<color=#9147ff>{boughtBy}</color> purchased {amount} of the worst possible colonist(s).";
             }
-            var pawnList = PawnCreationManager.generateWorstColonists(amount);
+            var pawnList = PawnCreationManager.generateWorstColonists(amount, boughtBy);
 
             DropPodManager.createDropOfThings(pawnList, "Worst Colonist", notificationMessage);
         }

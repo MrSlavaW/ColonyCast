@@ -51,6 +51,7 @@ namespace ColonyCast
                 {
                     pawnList.Add(PawnGenerator.GeneratePawn(new PawnGenerationRequest(itemDef.race.AnyPawnKind, null)));
                 }
+                ColonistRegistryComponent.BindSpawnedPawns(pawnList, boughtBy);
                 DropPodManager.createDropOfThings(pawnList, defLabel, dropMessage);
             }
             else

@@ -18,6 +18,8 @@ namespace ColonyCast
         private Section section = Section.Colonists;
         private Vector2 scrollPos = Vector2.zero;
         private string selectedThingId;
+        private string raffleFeedbackThingId;
+        private string raffleFeedbackText;
         private bool showArchived;
 
         public override Vector2 RequestedTabSize => new Vector2(860f, 580f);
@@ -305,19 +307,19 @@ namespace ColonyCast
             {
                 if (Widgets.ButtonText(new Rect(x0, y, 190f, 32f), "Start raffle (2 min)"))
                 {
-                    var target = shown;
-                    System.Threading.Tasks.Task.Run(() =>
-                    {
-                        bool ok = ColonyCastAPI.CreateRaffle(target.ThingID, 120);
-                        Log.Message(ok
-                            ? $"ColonyCast: raffle started for {target.Name?.ToStringFull ?? target.ThingID}."
-                            : "ColonyCast: failed to start raffle (already running, archived, or server unreachable).");
-                    });
+                    bool ok = ColonyCastAPI.CreateRaffle(shown.ThingID, 120);
+                    raffleFeedbackThingId = shown.ThingID;
+                    raffleFeedbackText = ok
+                        ? "Raffle open for 2 minutes — viewers enter in the Colonists tab."
+                        : "Failed to start raffle (already open for this pawn, or server error — see log).";
+                    Log.Message("ColonyCast: raffle start for " + (shown.Name?.ToStringFull ?? shown.ThingID) + " ok=" + ok);
                 }
                 y += 40f;
-                Widgets.Label(new Rect(x0, y, inRect.width, 44f),
-                    "Viewers enter from the Colonists tab in the extension.");
-                y += 48f;
+                if (raffleFeedbackThingId == thingId && !string.IsNullOrEmpty(raffleFeedbackText))
+                {
+                    Widgets.Label(new Rect(x0, y, inRect.width, 40f), raffleFeedbackText);
+                    y += 44f;
+                }
             }
 
             Widgets.Label(new Rect(x0, y, inRect.width, 44f),
