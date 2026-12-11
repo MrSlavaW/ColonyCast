@@ -51,13 +51,17 @@
     lastResultEl: document.getElementById('lastResult')
   });
 
+  var filterBtn = document.getElementById('storeFilterBtn');
+  ColonyCastUI.installFilterToggle(filterBtn, document.getElementById('storeFilterPanel'));
+
   var store = ColonyCastUI.createStore({
     groupsEl: document.getElementById('storeGroups'),
     filterEl: document.getElementById('storeFilter'),
     chipsEl: document.getElementById('storeChips'),
     affordableEl: document.getElementById('storeAffordable'),
     mode: 'grid',
-    onBalance: setBalanceDisplay
+    onBalance: setBalanceDisplay,
+    onFilterStateChange: function (active) { filterBtn.classList.toggle('has-filter', active); }
   });
 
   var check = setInterval(function () {

@@ -22,6 +22,15 @@ window.ColonyCastUI = (function () {
     el.appendChild(document.createTextNode(String(n)));
   }
 
+  // Funnel button toggles a filter panel (category chips + affordable toggle).
+  function installFilterToggle(btn, panel) {
+    if (!btn || !panel) return;
+    btn.addEventListener('click', function () {
+      panel.hidden = !panel.hidden;
+      btn.setAttribute('aria-expanded', String(!panel.hidden));
+    });
+  }
+
   function sortCategories(cats) {
     return cats.slice().sort(function (a, b) {
       var ia = CATEGORY_PRIORITY.indexOf(a), ib = CATEGORY_PRIORITY.indexOf(b);
@@ -131,14 +140,14 @@ window.ColonyCastUI = (function () {
       all.type = 'button';
       all.className = 'chip' + (!activeCategory ? ' active' : '');
       all.textContent = 'All';
-      all.addEventListener('click', function () { activeCategory = null; buildChips(); render(); });
+      all.addEventListener('click', function () { activeCategory = null; buildChips(); render(); notifyFilterState(); });
       opts.chipsEl.appendChild(all);
       sortCategories(cats).forEach(function (cat) {
         var chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'chip' + (activeCategory === cat ? ' active' : '');
         chip.textContent = cat;
-        chip.addEventListener('click', function () { activeCategory = cat; buildChips(); render(); });
+        chip.addEventListener('click', function () { activeCategory = cat; buildChips(); render(); notifyFilterState(); });
         opts.chipsEl.appendChild(chip);
       });
     }
@@ -319,7 +328,13 @@ window.ColonyCastUI = (function () {
       });
     }
     if (opts.affordableEl) {
-      opts.affordableEl.addEventListener('change', render);
+      opts.affordableEl.addEventListener('change', function () { render(); notifyFilterState(); });
+    }
+
+    function notifyFilterState() {
+      if (!opts.onFilterStateChange) return;
+      var active = !!activeCategory || !!(opts.affordableEl && opts.affordableEl.checked);
+      opts.onFilterStateChange(active);
     }
 
     return {
@@ -336,6 +351,7 @@ window.ColonyCastUI = (function () {
   return {
     silverIconEl: silverIconEl,
     setBalanceText: setBalanceText,
+    installFilterToggle: installFilterToggle,
     createPolls: createPolls,
     createStore: createStore
   };

@@ -34,10 +34,15 @@
     <section id="storeView" class="view" hidden>
       <div class="store-toolbar">
         <input id="storeFilter" type="search" placeholder="Filter Items" />
+        <button type="button" id="storeFilterBtn" class="filter-btn" aria-label="Toggle filters" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7.2 8.2V19l-3.6 2v-7.8L3 5z"/></svg>
+        </button>
         <span id="storeBalance" class="balance"></span>
       </div>
-      <div id="storeChips" class="cc-chips"></div>
-      <label class="affordable-toggle"><input type="checkbox" id="storeAffordable" /> Affordable only</label>
+      <div id="storeFilterPanel" class="filter-panel" hidden>
+        <div id="storeChips" class="cc-chips"></div>
+        <label class="affordable-toggle"><input type="checkbox" id="storeAffordable" /> Affordable only</label>
+      </div>
       <div id="storeGroups" class="store-groups"></div>
       <div id="storeMsg" class="muted"></div>
     </section>
