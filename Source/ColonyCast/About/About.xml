@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>ColonyCast</name>
+  <author>MrSlavaW (fork of RimConnect by InfinitySamurai / Better-Scenes)</author>
+  <url>https://github.com/Better-Scenes/RimConnect-mod</url>
+  <supportedVersions>
+    <li>1.7</li>
+  </supportedVersions>
+  <packageId>mrslavav.colonycast</packageId>
+  <modDependencies>
+    <li>
+      <packageId>brrainz.harmony</packageId>
+      <displayName>Harmony</displayName>
+      <steamWorkshopUrl>steam://url/CommunityFilePage/2009463077</steamWorkshopUrl>
+      <downloadUrl>https://github.com/pardeike/HarmonyRimWorld/releases/latest</downloadUrl>
+    </li>
+  </modDependencies>
+  <loadAfter>
+    <li>Ludeon.RimWorld</li>
+    <li>Ludeon.RimWorld.Royalty</li>
+    <li>Ludeon.RimWorld.Ideology</li>
+    <li>Ludeon.RimWorld.Biotech</li>
+    <li>Ludeon.RimWorld.Anomaly</li>
+    <li>Ludeon.RimWorld.Odyssey</li>
+    <li>brrainz.harmony</li>
+    <li>rwmt.Multiplayer</li>
+  </loadAfter>
+  <description>ColonyCast — a reworked fork of RimConnect (Twitch integration for RimWorld), version 0.1.0.
+
+With ColonyCast, viewers interact with the streamer's game through a Twitch extension: moderators run polls for events (Raining Men, raids, weather) and viewers spend loyalty "silver" in a store to send items and events into the colony. Over 700 commands are generated from the loaded defs, including modded content.
+
+This fork reworks the original mod: maintained for RimWorld 1.7, own backend/EBS with a Twitch extension, channel-points support planned, localization en/ru.
+
+SETUP
+1. Install this mod (and Harmony).
+2. Install the Twitch extension and open its configuration page.
+3. Copy the provided channel secret, paste it into this mod's settings, set the server URL, click Connect.
+4. Start the game; moderators create polls for viewers to vote on.
+
+Fork of https://github.com/Better-Scenes/RimConnect-mod (GPL-3.0). Original authors: InfinitySamurai and Better-Scenes contributors.
+</description>
+</ModMetaData>

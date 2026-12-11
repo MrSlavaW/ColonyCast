@@ -1,6 +1,6 @@
-# RimConnect Fork
+# ColonyCast Fork
 
-Reworked fork of [Better-Scenes/RimConnect-mod](https://github.com/Better-Scenes/RimConnect-mod) (GPL-3.0), targeting RimWorld 1.7 only. New `packageId`: `mrslavav.rimconnectfork` (can coexist with the original mod).
+Reworked fork of [Better-Scenes/RimConnect-mod](https://github.com/Better-Scenes/RimConnect-mod) (GPL-3.0), targeting RimWorld 1.7 only. New `packageId`: `mrslavav.colonycast` (can coexist with the original mod).
 
 ## Fork quickstart
 
@@ -8,16 +8,16 @@ Requirements: RimWorld 1.7, .NET 10 SDK.
 
 ```powershell
 # Build the mod into the repo layout (1.7/Assemblies + About/Defs/Languages at root)
-dotnet build Source\RimConnection\RimConnection.csproj -c Debug
+dotnet build Source\ColonyCast\ColonyCast.csproj -c Debug
 
-# Deploy a copy into RimWorld/Mods/RimConnectFork
+# Deploy a copy into RimWorld/Mods/ColonyCast
 .\Deploy.ps1 -Configuration Debug
 
 # Run the dev backend (implements the mod contract in-memory)
-dotnet run --project Server\RimConnect.Server --urls http://localhost:18080
+dotnet run --project Server\ColonyCast.Server --urls http://localhost:18080
 ```
 
-In the mod settings set **Server URL** to the backend address and the channel **Secret** (dev default: `dev-secret-change-me`, override with env `RIMCONNECT_MOD_SECRET`), then Connect. `POST /dev/enqueue` with header `X-Dev-Key: dev` injects a test command (`{actionHash, amount, boughtBy}`); `GET /dev/state` shows registered commands and queue.
+In the mod settings set **Server URL** to the backend address and the channel **Secret** (dev default: `dev-secret-change-me`, override with env `COLONYCAST_MOD_SECRET`), then Connect. `POST /dev/enqueue` with header `X-Dev-Key: dev` injects a test command (`{actionHash, amount, boughtBy}`); `GET /dev/state` shows registered commands and queue.
 
 Notes:
 - Debug builds default to `http://localhost:8080/`; Release builds default to a placeholder URL — always set Server URL in mod settings for now.
@@ -27,7 +27,7 @@ Roadmap: Twitch extension "ColonyCast" (panel/config/live front-end in `Extensio
 
 ---
 
-# RimConnect mod for RimWorld (upstream)
+# ColonyCast mod for RimWorld (upstream)
 
 This repository is the Mod portion of RimConnect. It contains the code that handles events and what is available for streamers to use in their game. If you want to know more about how it works as a streamer or viewer, you can check out the attached wiki articles [over here](https://github.com/Better-Scenes/RimConnect-mod/wiki)
 
@@ -40,7 +40,7 @@ Read the following if you're interested in adding functionality to RimConnect. I
 - Install Visual Studio (your choice which version, or other IDE if you know how to setup)
 - Clone project
 - Create a environment variable called `RIMWORLD_BASE_PATH` and give it a value of your RimWorld install path. i.e `D:\games\Steam\steamapps\common\RimWorld`
-- Open the project from `source/RimConnection/RimConnection.sln`
+- Open the project from `source/ColonyCast/ColonyCast.sln`
 - Build using VS by hitting `f6` or using `build -> build Solution`
 - Start RimWorld normally
 - Navigate to the Mods menu
@@ -55,12 +55,12 @@ To run RimWorld quickly, there is a quicktest parameter you can pass to the exec
 
 ## Project structure and how things hook up
 
-There are 3 major component that make RimConnect work. The server and extension are currently private repositories.
+There are 3 major component that make ColonyCast work. The server and extension are currently private repositories.
 
 ### Overview of classes
 
 - Actions: These are the things that are actually run to make things happen in the game
-- API: Functions and data classes that interact with the RimConnect server
+- API: Functions and data classes that interact with the ColonyCast server
 - IncidentWorkers: New events that are custom made should go in here before being turned into an action
 
 

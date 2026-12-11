@@ -1,0 +1,302 @@
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Verse;
+using ColonyCast.API;
+using ColonyCast.Settings;
+
+namespace ColonyCast
+{
+    // HTTP transport for the ColonyCast backend contract.
+    // Replaces the legacy RestSharp 106 client with HttpClient + System.Text.Json.
+    // All public signatures are kept identical to the upstream mod; behaviour on
+    // transport failure changed: methods log a (throttled) warning and return an
+    // empty/default result instead of throwing into the game loop (fixes the
+    // "poll logs two errors while the server is unreachable" bug, upstream #61).
+    public static class ColonyCastAPI
+    {
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+        {
+            IncludeFields = true,
+            PropertyNameCaseInsensitive = true
+        };
+
+        private static HttpClient client;
+        private static string baseUrl;
+        private static DateTime lastPollWarningUtc = DateTime.MinValue;
+
+        private static string CurrentBaseUrl()
+        {
+            string url = ColonyCastSettings.serverUrl;
+            if (string.IsNullOrEmpty(url)) url = ColonyCastSettings.BASE_URL;
+            if (!url.EndsWith("/")) url += "/";
+            return url;
+        }
+
+        private static HttpClient Client()
+        {
+            string url = CurrentBaseUrl();
+            if (client == null || baseUrl != url)
+            {
+                client?.Dispose();
+                client = new HttpClient { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(20) };
+                baseUrl = url;
+            }
+            return client;
+        }
+
+        public static void ChangeBaseURL(string newBaseUrl)
+        {
+            ColonyCastSettings.serverUrl = newBaseUrl;
+            client?.Dispose();
+            client = null;
+            Log.Warning("ColonyCastAPI baseurl changed to " + newBaseUrl);
+        }
+
+        private static StringContent JsonBody(object payload)
+        {
+            return new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
+        }
+
+        private static HttpRequestMessage AuthedRequest(HttpMethod method, string path)
+        {
+            var request = new HttpRequestMessage(method, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ColonyCastSettings.token);
+            return request;
+        }
+
+        private static void WarnPollFailed(string what, Exception ex = null)
+        {
+            if (DateTime.UtcNow - lastPollWarningUtc < TimeSpan.FromMinutes(5)) return;
+            lastPollWarningUtc = DateTime.UtcNow;
+            Log.Warning($"ColonyCast: {what} failed{(ex != null ? ": " + ex.Message : "")}. Will retry on the next poll.");
+        }
+
+        private static async Task<T> SendJsonAsync<T>(HttpRequestMessage request) where T : class
+        {
+            using (var response = await Client().SendAsync(request).ConfigureAwait(false))
+            {
+                if (!response.IsSuccessStatusCode) return null;
+                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body)) return null;
+                return JsonSerializer.Deserialize<T>(body, JsonOptions);
+            }
+        }
+
+        private static async Task<bool> SendAsync(HttpRequestMessage request)
+        {
+            using (var response = await Client().SendAsync(request).ConfigureAwait(false))
+            {
+                return response.IsSuccessStatusCode;
+            }
+        }
+
+        // Synchronous wrappers: the game calls these from the main thread / static init.
+        private static T Run<T>(Func<Task<T>> work)
+        {
+            try { return work().GetAwaiter().GetResult(); }
+            catch (Exception e) { Log.Warning("ColonyCastAPI request failed: " + e.Message); return default(T); }
+        }
+
+        private static bool Run(Func<Task<bool>> work)
+        {
+            try { return work().GetAwaiter().GetResult(); }
+            catch (Exception e) { Log.Warning("ColonyCastAPI request failed: " + e.Message); return false; }
+        }
+
+        public static bool AuthSecret(string secret, out string response)
+        {
+            string capturedToken = null;
+            bool ok = Run(async () =>
+            {
+                var payload = new AuthMod();
+                payload.secret = secret;
+                using (var request = new HttpRequestMessage(HttpMethod.Post, "auth/mod"))
+                {
+                    request.Content = JsonBody(payload);
+                    var data = await SendJsonAsync<AuthModResponse>(request).ConfigureAwait(false);
+                    if (data == null || string.IsNullOrEmpty(data.token)) return false;
+                    capturedToken = data.token;
+                    return true;
+                }
+            });
+            response = capturedToken;
+            if (!ok)
+            {
+                ColonyCastSettings.initialiseSuccessful = false;
+                Log.Warning("Failed to connect to ColonyCast server. Is the server URL and secret correct?");
+                Log.Warning($"URL from Settings: {CurrentBaseUrl()}");
+                response = null;
+                return false;
+            }
+            Log.Message("Successfully authenticated with server!");
+            return true;
+        }
+
+        public static void PostValidCommands(ValidCommandPayloadGenerator commandPayloadGenerator)
+        {
+            try
+            {
+                bool allOk = true;
+                while (commandPayloadGenerator.isThereAnotherChunk())
+                {
+                    ValidCommandListPostPayload payloadChunk = commandPayloadGenerator.getNextChunk();
+                    foreach (var command in payloadChunk.validCommands)
+                    {
+                        if (string.IsNullOrEmpty(command.description))
+                        {
+                            command.description = "description missing";
+                            Log.Warning($"Description missing for {command.name}");
+                        }
+                    }
+                    bool chunkOk = Run(async () =>
+                    {
+                        using (var request = AuthedRequest(HttpMethod.Post, "command/valid"))
+                        {
+                            request.Content = JsonBody(payloadChunk);
+                            return await SendAsync(request).ConfigureAwait(false);
+                        }
+                    });
+                    if (!chunkOk)
+                    {
+                        ColonyCastSettings.initialiseSuccessful = false;
+                        Log.Error("Failed to provide valid commands to server.");
+                        allOk = false;
+                        break;
+                    }
+                }
+                if (!allOk) return;
+
+                var options = GetValidCommands();
+                ColonyCastSettings.initialiseSuccessful = true;
+
+                CommandOptionList commandOptionList = new CommandOptionList();
+                commandOptionList.commandOptions = options;
+                CommandOptionListController.commandOptionList = commandOptionList;
+                Log.Message($"Provided a total of {commandOptionList.commandOptions.Count} valid commands to the server");
+            }
+            catch (Exception e)
+            {
+                Log.Error($"Failed to provide valid commands to server. {e.Message}");
+            }
+        }
+
+        public static void PostUpdatedCommandOptions(CommandOptionList updatedCommandOptionList)
+        {
+            bool ok = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "command/options"))
+                {
+                    request.Content = JsonBody(updatedCommandOptionList);
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            Log.Message(ok ? "Updated command options to server" : "Failed to update command options to server");
+        }
+
+        public static List<CommandOption> GetValidCommands()
+        {
+            var result = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Get, "command/valid"))
+                {
+                    var data = await SendJsonAsync<ValidCommandGetResponse>(request).ConfigureAwait(false);
+                    return data?.commands;
+                }
+            });
+            if (result == null)
+            {
+                Log.Warning("Failed to get valid commands from server.");
+                return new List<CommandOption>();
+            }
+            return result;
+        }
+
+        public static List<Command> GetCommands()
+        {
+            List<Command> commands = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Get, "command/list"))
+                {
+                    var data = await SendJsonAsync<CommandList>(request).ConfigureAwait(false);
+                    return data?.commands;
+                }
+            });
+            if (commands == null)
+            {
+                // Server unreachable / bad response: stay quiet (throttled) and try next poll.
+                WarnPollFailed("command poll");
+                return new List<Command>();
+            }
+            if (commands.Count > 0)
+            {
+                DeleteCommands(commands.Count);
+            }
+            return commands;
+        }
+
+        // Acknowledges fetched commands. If this fails the commands are redelivered next poll.
+        private static void DeleteCommands(int number)
+        {
+            if (number <= 0) return;
+            bool ok = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Delete, $"command/list?toDelete={number}"))
+                {
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning($"Failed to acknowledge {number} commands; they will be redelivered.");
+        }
+
+        public static void UpdateWorld(string world)
+        {
+            bool ok = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "mod/world"))
+                {
+                    request.Content = JsonBody(new PostWorld { world = world });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning("Failed to provide world info to server.");
+        }
+
+        public static void GetConfig()
+        {
+            var config = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Get, "loyalty/config"))
+                {
+                    return await SendJsonAsync<Config>(request).ConfigureAwait(false);
+                }
+            });
+            if (config != null)
+            {
+                ColonyCastSettings.silverAwardPoints = config.silverAwardPoints;
+            }
+            else
+            {
+                Log.Warning("Failed to fetch loyalty config from server.");
+            }
+        }
+
+        public static void PostConfig()
+        {
+            bool ok = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "loyalty/config"))
+                {
+                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning("Failed to provide Loyalty Config to server.");
+        }
+    }
+}

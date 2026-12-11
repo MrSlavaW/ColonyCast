@@ -1,0 +1,28 @@
+using RimWorld;
+using Verse;
+
+namespace ColonyCast
+{
+    class GoldenShowerAction : Action
+    {
+        public GoldenShowerAction()
+        {
+            Name = "Golden Shower";
+            Description = "Gold rains from the skies";
+            Category = "Event";
+            Prefix = "Trigger";
+        }
+
+        public override void Execute(int amount, string boughtBy)
+        {
+            var amountOfDrops = 100;
+
+            for(int i = 0; i < amountOfDrops; i ++ )
+            {
+                DropPodManager.createDropFromDef(ThingDefOf.Gold, amount, Name, Description, false);
+            }
+
+            AlertManager.NormalEventNotification("{0} sent a golden shower!", boughtBy);
+        }
+    }
+}

@@ -21,11 +21,11 @@ Prereqs: extension draft in the Twitch Developer Console (status "Local test"),
 2. Copy the **Extension Secret** from the console (Access tab in the new console).
    Never commit it; set it only in your shell:
    ```powershell
-   $env:RIMCONNECT_TWITCH_EXT_SECRET = '<paste secret here>'
+   $env:COLONYCAST_TWITCH_EXT_SECRET = '<paste secret here>'
    ```
 3. Run the EBS (serves this folder + API):
    ```powershell
-   & "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe" run --project Server\RimConnect.Server --urls https://localhost:8443
+   & "$env:LOCALAPPDATA\Microsoft\dotnet\dotnet.exe" run --project Server\ColonyCast.Server --urls https://localhost:8443
    ```
 4. On the extension **Status** page click "Install and use on Twitch"
    (Install Extension on your channel). The panel appears under the player even offline.
@@ -33,4 +33,4 @@ Prereqs: extension draft in the Twitch Developer Console (status "Local test"),
    `/twitch/whoami` claims JSON. If it shows a 401/503, check the secret env var and server log.
 
 Config in the mod: Server URL `https://localhost:8443/`, secret `dev-secret-change-me`
-(env `RIMCONNECT_MOD_SECRET` on the server side).
+(env `COLONYCAST_MOD_SECRET` on the server side).

@@ -262,7 +262,7 @@ __pycache__/
 
 Assemblies/
 ReferenceData/
-# --- RimConnect Fork: build-generated mod root (source of truth is Source/RimConnection) ---
+# --- ColonyCast Fork: build-generated mod root (source of truth is Source/ColonyCast) ---
 /About/
 /Defs/
 /Languages/

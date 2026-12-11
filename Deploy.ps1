@@ -11,10 +11,10 @@ $root = $PSScriptRoot
 $dotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 if (-not (Test-Path $dotnet)) { $dotnet = 'dotnet' }
 
-& $dotnet build (Join-Path $root 'Source\RimConnection\RimConnection.csproj') -c $Configuration --nologo -v q
+& $dotnet build (Join-Path $root 'Source\ColonyCast\ColonyCast.csproj') -c $Configuration --nologo -v q
 if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 
-$dest = Join-Path $RimWorldPath 'Mods\RimConnectFork'
+$dest = Join-Path $RimWorldPath 'Mods\ColonyCast'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 foreach ($name in 'About', 'Defs', 'Languages', '1.7') {
     $src = Join-Path $root $name
