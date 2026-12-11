@@ -12,10 +12,97 @@
   <div id="status" class="status warn">Waiting for Twitch authorization…</div>
   <div class="card">
     <strong>Create a poll</strong>
-    <p class="muted">Poll creation (moderator/editor role) is wired in the next step: options are
-    picked from the mod-registered command catalogue and broadcast to viewers.</p>
-    <pre id="whoami">—</pre>
+    <p class="muted">Options come from the command catalogue registered by your mod.
+    The winning option is sent into the game when the poll closes.</p>
+    <label>Question<br /><input id="question" type="text" value="What happens next?" size="40" /></label>
+    <p>
+      <label>Option 1 <select id="option1"></select></label><br />
+      <label>Option 2 <select id="option2"></select></label><br />
+      <label>Option 3 <select id="option3"><option value="">(none)</option></select></label>
+    </p>
+    <p>
+      <button id="createBtn" type="button">Create poll</button>
+      <button id="closeBtn" type="button" disabled>Close poll and run winner</button>
+    </p>
+    <pre id="pollState">—</pre>
   </div>
   <script src="assets/extension.js"></script>
+  <script>
+    (function () {
+      var createdPollId = null;
+      var stateEl = document.getElementById('pollState');
+
+      function fills(selectId, commands, allowNone) {
+        var sel = document.getElementById(selectId);
+        sel.innerHTML = allowNone ? '<option value="">(none)</option>' : '';
+        commands.forEach(function (c) {
+          var o = document.createElement('option');
+          o.value = c.actionHash;
+          o.textContent = (c.category ? c.category + ': ' : '') + c.name;
+          sel.appendChild(o);
+        });
+      }
+
+      function loadCommands() {
+        window.ColonyCast.authFetch('/twitch/commands')
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+          .then(function (data) {
+            fills('option1', data.commands, false);
+            fills('option2', data.commands, false);
+            fills('option3', data.commands, true);
+            stateEl.textContent = data.commands.length + ' commands in catalogue.';
+          })
+          .catch(function (err) {
+            stateEl.textContent = 'Failed to load catalogue: ' + err.message + ' (is the mod connected?)';
+          });
+      }
+
+      function selectedOptions() {
+        var out = [];
+        ['option1', 'option2', 'option3'].forEach(function (id) {
+          var sel = document.getElementById(id);
+          if (sel.value) out.push({ label: sel.options[sel.selectedIndex].textContent, actionHash: sel.value });
+        });
+        return out;
+      }
+
+      document.getElementById('createBtn').addEventListener('click', function () {
+        var options = selectedOptions();
+        if (options.length < 2) { stateEl.textContent = 'Pick at least 2 options.'; return; }
+        window.ColonyCast.authFetch('/twitch/polls', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question: document.getElementById('question').value, options: options })
+        }).then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+          .then(function (data) {
+            createdPollId = data.poll.id;
+            document.getElementById('closeBtn').disabled = false;
+            stateEl.textContent = 'Poll open: ' + data.poll.question;
+          })
+          .catch(function (err) { stateEl.textContent = 'Create failed: ' + err.message; });
+      });
+
+      document.getElementById('closeBtn').addEventListener('click', function () {
+        if (!createdPollId) return;
+        window.ColonyCast.authFetch('/twitch/polls/' + createdPollId + '/close', { method: 'POST' })
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+          .then(function (data) {
+            var res = data.result;
+            stateEl.textContent = 'Winner: ' + res.winnerLabel + ' (' + res.winnerVotes + '/' + res.totalVotes + ' votes)' +
+              (res.enqueued ? ' — sent to the game.' : ' — nothing enqueued.');
+            document.getElementById('closeBtn').disabled = true;
+          })
+          .catch(function (err) { stateEl.textContent = 'Close failed: ' + err.message; });
+      });
+
+      var check = setInterval(function () {
+        if (window.ColonyCast && window.ColonyCast.state.ready) {
+          clearInterval(check);
+          loadCommands();
+        }
+      }, 300);
+      setTimeout(function () { clearInterval(check); }, 15000);
+    })();
+  </script>
 </body>
 </html>

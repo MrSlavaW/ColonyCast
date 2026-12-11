@@ -12,10 +12,54 @@
   <div id="status" class="status warn">Waiting for Twitch authorization…</div>
   <div class="card">
     <div>Channel ID: <span id="channel">—</span></div>
-    <p class="muted">Mod pairing secret will be issued by the backend pairing endpoint (next step).
-    Paste it into ColonyCast mod settings together with the server URL, then click Connect.</p>
+    <p class="muted">Your mod pairing secret. Paste it into the ColonyCast mod settings
+    together with the server URL below, then click Connect in the mod.
+    <strong>Do not show this secret on stream.</strong></p>
+    <pre id="pairSecret">—</pre>
+    <div>Server URL: <code id="serverUrl">—</code></div>
+    <p><button id="copyBtn" type="button">Copy secret</button></p>
     <pre id="whoami">—</pre>
   </div>
   <script src="assets/extension.js"></script>
+  <script>
+    (function () {
+      var secretEl = document.getElementById('pairSecret');
+      var urlEl = document.getElementById('serverUrl');
+      var copyBtn = document.getElementById('copyBtn');
+      var currentSecret = null;
+
+      function loadPairing() {
+        if (!window.ColonyCast || !window.ColonyCast.state.token) return;
+        window.ColonyCast.authFetch('/twitch/pairing')
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+          .then(function (data) {
+            currentSecret = data.modSecret;
+            secretEl.textContent = data.modSecret;
+            urlEl.textContent = data.serverUrl;
+          })
+          .catch(function (err) {
+            secretEl.textContent = 'Failed to load pairing secret: ' + err.message;
+          });
+      }
+
+      copyBtn.addEventListener('click', function () {
+        if (!currentSecret) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(currentSecret);
+        }
+      });
+
+      var orig = window.ColonyCast && window.ColonyCast.refreshWhoAmI;
+      // Re-run pairing load once authorized (extension.js calls refreshWhoAmI on auth).
+      var check = setInterval(function () {
+        if (window.ColonyCast && window.ColonyCast.state.ready) {
+          clearInterval(check);
+          loadPairing();
+        }
+      }, 300);
+      setTimeout(function () { clearInterval(check); }, 15000);
+      if (orig) window.ColonyCast.refreshWhoAmI = function () { orig(); loadPairing(); };
+    })();
+  </script>
 </body>
 </html>
