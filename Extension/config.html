@@ -35,7 +35,8 @@
           .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
           .then(function (data) {
             currentSecret = data.modSecret;
-            secretEl.textContent = data.modSecret;
+            // Never render the secret itself; the Copy button puts it on the clipboard.
+            secretEl.textContent = '••••••••••••••••••••';
             urlEl.textContent = data.serverUrl;
           })
           .catch(function (err) {

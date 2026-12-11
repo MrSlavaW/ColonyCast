@@ -96,11 +96,16 @@
       </div>
 
       <div class="admin-block" id="adminPairingBlock">
-        <strong>Mod pairing</strong>
-        <div class="muted">Paste into the mod settings (server URL is second line).</div>
-        <pre id="adminPairSecret">—</pre>
-        <div>Server URL: <code id="adminServerUrl">—</code></div>
-        <button type="button" id="adminCopyBtn" class="admin-btn ghost">Copy secret</button>
+        <div class="pairing-head">
+          <strong>Mod pairing</strong>
+          <button type="button" id="adminPairToggle" class="admin-btn ghost pairing-toggle" aria-expanded="false">Show</button>
+        </div>
+        <div id="adminPairContent" hidden>
+          <div class="muted">Paste into the mod settings (server URL is second line). Secret stays hidden; use Copy.</div>
+          <pre id="adminPairSecret">••••••••••••••••••••</pre>
+          <div>Server URL: <code id="adminServerUrl">—</code></div>
+          <button type="button" id="adminCopyBtn" class="admin-btn ghost">Copy secret</button>
+        </div>
       </div>
     </section>
 

@@ -71,6 +71,10 @@ button { font-family: var(--cc-font); }
 
 .admin-block { background: var(--cc-panel-2); border: 1px solid var(--cc-border-soft); border-radius: var(--cc-radius); padding: 12px; margin-bottom: 12px; }
 .admin-block strong { display: block; margin-bottom: 8px; }
+.pairing-head { display: flex; align-items: center; justify-content: space-between; }
+.pairing-head strong { margin-bottom: 0; }
+.pairing-toggle { padding: 5px 12px; font-size: 12px; }
+
 .admin-label { display: block; font-size: 12px; color: var(--cc-muted); margin-bottom: 8px; }
 .admin-label input { width: 100%; box-sizing: border-box; margin-top: 4px; }
 

@@ -132,7 +132,8 @@
         .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
         .then(function (data) {
           adminPairSecret = data.modSecret;
-          document.getElementById('adminPairSecret').textContent = data.modSecret;
+          // Secret is never rendered: masked placeholder only, copy button uses the stored value.
+          document.getElementById('adminPairSecret').textContent = '••••••••••••••••••••';
           document.getElementById('adminServerUrl').textContent = data.serverUrl;
         })
         .catch(function (err) {
@@ -170,6 +171,14 @@
 
   document.getElementById('adminCopyBtn').addEventListener('click', function () {
     if (adminPairSecret && navigator.clipboard) navigator.clipboard.writeText(adminPairSecret);
+  });
+
+  // Pairing section starts collapsed; only broadcaster sees it at all (loadAdmin hides it otherwise).
+  document.getElementById('adminPairToggle').addEventListener('click', function () {
+    var content = document.getElementById('adminPairContent');
+    content.hidden = !content.hidden;
+    this.textContent = content.hidden ? 'Show' : 'Hide';
+    this.setAttribute('aria-expanded', String(!content.hidden));
   });
 
   function adminFinish(path) {
