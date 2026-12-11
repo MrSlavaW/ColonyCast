@@ -1,12 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <defs>
-    <linearGradient id="ing" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#f2f5fa"/>
-      <stop offset=".55" stop-color="#c3ccd9"/>
-      <stop offset="1" stop-color="#8d99ac"/>
-    </linearGradient>
-  </defs>
-  <path fill="url(#ing)" d="M8 3h13l3 5H5z"/>
-  <path fill="url(#ing)" d="M3 12h16l3 5H0z" transform="translate(4 0)"/>
-  <path fill="url(#ing)" d="M6 21h20l3 5H3z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- Pile of silver nuggets, RimWorld-style chunky facets -->
+  <g stroke="#77879c" stroke-width="1.6" stroke-linejoin="round">
+    <!-- bottom-left nugget -->
+    <path fill="#aebdd0" d="M4 34l7-8 11 2 3 9-6 6H8z"/>
+    <path fill="#d9e2ee" d="M11 26l11 2-4 6-10-2z"/>
+    <!-- bottom-right nugget -->
+    <path fill="#9fb0c4" d="M24 36l8-9 10 3 3 10-8 5H27z"/>
+    <path fill="#cfdae8" d="M32 27l10 3-6 6H26z"/>
+    <!-- top nugget -->
+    <path fill="#c2cfe0" d="M17 16l8-8 11 4 1 10-9 5-10-3z"/>
+    <path fill="#eef2f8" d="M25 8l11 4-8 5-10-1z"/>
+    <!-- front nugget -->
+    <path fill="#b9c7da" d="M16 31l9-4 8 5-2 9-12 1z"/>
+    <path fill="#e2eaf4" d="M25 27l8 5-7 3-8-2z"/>
+  </g>
 </svg>

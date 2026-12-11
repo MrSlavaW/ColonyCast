@@ -191,7 +191,11 @@ window.ColonyCastUI = (function () {
       var costRow = document.createElement('div');
       costRow.className = 'item-cost';
       costRow.appendChild(silverIconEl());
-      costRow.appendChild(document.createTextNode(' ' + item.costSilverStore + '  '));
+      costRow.appendChild(document.createTextNode(' ' + item.costSilverStore));
+      card.appendChild(costRow);
+
+      var qtyRow = document.createElement('div');
+      qtyRow.className = 'qty-row';
       var minus = document.createElement('button');
       minus.type = 'button'; minus.className = 'qty-btn'; minus.textContent = '−';
       var qtySpan = document.createElement('span');
@@ -199,12 +203,10 @@ window.ColonyCastUI = (function () {
       qtySpan.textContent = '1';
       var plus = document.createElement('button');
       plus.type = 'button'; plus.className = 'qty-btn'; plus.textContent = '+';
-      costRow.appendChild(minus);
-      costRow.appendChild(document.createTextNode(' '));
-      costRow.appendChild(qtySpan);
-      costRow.appendChild(document.createTextNode(' '));
-      costRow.appendChild(plus);
-      card.appendChild(costRow);
+      qtyRow.appendChild(minus);
+      qtyRow.appendChild(qtySpan);
+      qtyRow.appendChild(plus);
+      card.appendChild(qtyRow);
 
       var btn = document.createElement('button');
       btn.type = 'button';

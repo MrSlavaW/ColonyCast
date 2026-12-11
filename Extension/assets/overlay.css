@@ -24,8 +24,8 @@ button { font-family: var(--cc-font); }
 .toggle-btn:hover { transform: translateY(-1px); border-color: var(--cc-accent); }
 
 .window {
-  width: min(404px, calc(100vw - 24px));
-  max-height: min(580px, calc(100vh - 140px));
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(640px, calc(100vh - 130px));
   display: flex; flex-direction: column;
   background: linear-gradient(180deg, var(--cc-panel-2), var(--cc-panel));
   border: 1px solid var(--cc-border); border-radius: 12px;
@@ -103,7 +103,8 @@ button { font-family: var(--cc-font); }
   font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
   color: var(--cc-muted); margin: 16px 0 8px;
 }
-.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.cc-chips { max-height: 98px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
 .item-card {
   background: var(--cc-panel-2); border: 1px solid var(--cc-border-soft);
   border-radius: var(--cc-radius); padding: 10px; text-align: center;
