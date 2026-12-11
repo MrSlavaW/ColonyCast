@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Verse;
 using ColonyCast.API;
@@ -77,9 +78,9 @@ namespace ColonyCast
             Log.Warning($"ColonyCast: {what} failed{(ex != null ? ": " + ex.Message : "")}. Will retry on the next poll.");
         }
 
-        private static async Task<T> SendJsonAsync<T>(HttpRequestMessage request) where T : class
+        private static async Task<T> SendJsonAsync<T>(HttpRequestMessage request, CancellationToken cancellationToken = default(CancellationToken)) where T : class
         {
-            using (var response = await Client().SendAsync(request).ConfigureAwait(false))
+            using (var response = await Client().SendAsync(request, cancellationToken).ConfigureAwait(false))
             {
                 if (!response.IsSuccessStatusCode) return null;
                 string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -272,6 +273,22 @@ namespace ColonyCast
                     return await SendJsonAsync<ColonistListResponse>(request).ConfigureAwait(false);
                 }
             });
+        }
+
+        // Balances-only fetch used right before the game writes the save, so the
+        // persisted snapshot is fresh. Hard timeout: a dead server must never
+        // block saving for long. Returns null on any failure (caller keeps old data).
+        public static List<BalanceSnapshotEntry> GetBalances(string colonyId, TimeSpan timeout)
+        {
+            var resp = Run(async () =>
+            {
+                using (var cts = new CancellationTokenSource(timeout))
+                using (var request = AuthedRequest(HttpMethod.Get, "colonists/balances?colonyId=" + Uri.EscapeDataString(colonyId ?? "")))
+                {
+                    return await SendJsonAsync<ColonistListResponse>(request, cts.Token).ConfigureAwait(false);
+                }
+            });
+            return resp?.balances;
         }
 
         public static bool BindColonist(string thingId, string userId, string opaqueId, string displayName)

@@ -67,10 +67,34 @@ namespace ColonyCast
             base.ExposeData();
             Scribe_Values.Look(ref colonyId, "colonyId");
             if (string.IsNullOrEmpty(colonyId)) colonyId = System.Guid.NewGuid().ToString("N");
+            // Pre-save refresh: when the game (auto/manual save) is about to write
+            // this component, pull the freshest balances from the server first so
+            // the persisted snapshot is never up to 60s stale. Synchronous with a
+            // hard timeout; on any failure the last synced balances are kept.
+            if (Scribe.mode == LoadSaveMode.Saving) RefreshBalancesFromServer();
             Scribe_Collections.Look(ref bindings, "colonistBindings", LookMode.Deep);
             if (bindings == null) bindings = new Dictionary<string, ColonistBinding>();
             Scribe_Collections.Look(ref balances, "balances", LookMode.Value);
             if (balances == null) balances = new Dictionary<string, long>();
+        }
+
+        private void RefreshBalancesFromServer()
+        {
+            try
+            {
+                if (!ColonyCastSettings.initialiseSuccessful || string.IsNullOrEmpty(ColonyCastSettings.token)) return;
+                var fresh = ColonyCastAPI.GetBalances(colonyId, System.TimeSpan.FromSeconds(2.5));
+                if (fresh == null) return; // unreachable/slow server: keep last synced values
+                balances.Clear();
+                foreach (var e in fresh)
+                {
+                    if (!string.IsNullOrEmpty(e.userId)) balances[e.userId] = e.balance;
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Log.Warning("ColonyCast: pre-save balance refresh failed (" + ex.Message + "); saving last synced balances.");
+            }
         }
 
         public override void FinalizeInit()

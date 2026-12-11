@@ -438,6 +438,17 @@ app.MapGet("/colonists", (HttpRequest req) =>
     return Results.Ok(new { colonists = store.Channel(chId).ListColonists() });
 });
 
+// Lightweight balances-only read for the mod's pre-save refresh (sync would
+// upsert/archive the roster, which must not happen just because the game saved).
+app.MapGet("/colonists/balances", (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    string colonyId = req.Query.TryGetValue("colonyId", out var q) && !string.IsNullOrEmpty(q.ToString())
+        ? q.ToString()
+        : ModTokenColonyId(req);
+    return Results.Ok(new { balances = store.Channel(chId).ListBalances(colonyId) });
+});
+
 app.MapPost("/colonists/bind", async (HttpRequest req) =>
 {
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
