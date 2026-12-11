@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 // ColonyCast EBS + mod backend (dev skeleton).
 // - Mod contract below is wire-compatible with ColonyCastAPI in the RimWorld mod.
@@ -69,6 +70,14 @@ string? extSecretB64 = Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_EXT
 string dbPath = Environment.GetEnvironmentVariable("COLONYCAST_DB_PATH")
     ?? Path.Combine(Directory.GetCurrentDirectory(), "colonycast.db");
 var store = new ServerStore(dbPath);
+// Identity resolution prefers a dedicated dev-app credential pair
+// (COLONYCAST_TWITCH_APP_CLIENT_ID / _SECRET): Twitch rejects the extension
+// secret as an oauth2 client_secret ("invalid client secret", verified live),
+// so the extension pair only remains as a fallback.
+ServerStore.Identity = new TwitchIdentityResolver(
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_ID")
+        ?? Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID"),
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_SECRET") ?? extSecretB64);
 
 // Twitch PubSub publisher (optional; needs client id + extension secret).
 // Owner id defaults to the target channel id, which is correct while the
@@ -783,6 +792,7 @@ public sealed class PubSubSender
             var body = new PubSubSendBody
             {
                 broadcaster_id = channelId,
+                target = new[] { channelId }, // required by current Helix ("Missing required parameter target" otherwise)
                 is_global_broadcast = false,
                 message = messageJson
             };
@@ -806,8 +816,141 @@ public sealed class PubSubSender
     private sealed class PubSubSendBody
     {
         public string? broadcaster_id { get; set; }
+        public string[]? target { get; set; }
         public bool is_global_broadcast { get; set; }
         public string? message { get; set; }
+    }
+}
+
+// ---- Twitch identity resolver (user_id -> login via Helix) -------------------
+// Bindings often arrive with only the numeric Twitch user id (raffle winners
+// without Identity Link, historical rows). An app access token (client
+// credentials: extension Client ID + Extension Secret) lets us call
+// GET /helix/users?id=... and backfill the real login. Best-effort and cached;
+// any failure leaves the numeric id untouched (previous behaviour).
+
+public sealed class TwitchIdentityResolver
+{
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
+    private readonly object _lock = new();
+    private readonly string? _clientId;
+    private readonly string? _clientSecret; // extension secret (raw env value, as shown in the console)
+    private readonly Dictionary<string, string> _cache = new();
+    private readonly Dictionary<string, DateTime> _missUntilUtc = new();
+    private readonly HashSet<string> _inflight = new();
+    private string? _appToken;
+    private DateTime _appTokenExpUtc = DateTime.MinValue;
+
+    public TwitchIdentityResolver(string? clientId, string? extSecretB64)
+    {
+        _clientId = string.IsNullOrWhiteSpace(clientId) ? null : clientId;
+        _clientSecret = string.IsNullOrWhiteSpace(extSecretB64) ? null : extSecretB64;
+    }
+
+    public bool Configured => _clientId != null && _clientSecret != null;
+
+    // True when a binding only has the numeric id and still needs a login.
+    public static bool NeedsResolve(string? userId, string? displayName)
+    {
+        if (string.IsNullOrEmpty(userId) || !userId.All(char.IsDigit)) return false;
+        return string.IsNullOrEmpty(displayName) || displayName == userId || displayName.All(char.IsDigit);
+    }
+
+    public void ResolveAsync(string userId, Action<string, string> onResolved)
+    {
+        if (!Configured || string.IsNullOrEmpty(userId)) return;
+        lock (_lock)
+        {
+            if (_cache.TryGetValue(userId, out var cached))
+            {
+                // fire outside? callback is cheap DB write under channel lock; still avoid holding resolver lock
+                ThreadPool.QueueUserWorkItem(_ => onResolved(userId, cached));
+                return;
+            }
+            if (_inflight.Contains(userId)) return;
+            if (_missUntilUtc.TryGetValue(userId, out var until) && until > DateTime.UtcNow) return;
+            _inflight.Add(userId);
+        }
+        _ = ResolveCoreAsync(userId, onResolved);
+    }
+
+    private async Task ResolveCoreAsync(string userId, Action<string, string> onResolved)
+    {
+        try
+        {
+            string? login = await FetchLoginAsync(userId).ConfigureAwait(false);
+            lock (_lock)
+            {
+                _inflight.Remove(userId);
+                if (!string.IsNullOrEmpty(login)) _cache[userId] = login!;
+                else _missUntilUtc[userId] = DateTime.UtcNow.AddMinutes(10);
+            }
+            if (!string.IsNullOrEmpty(login))
+            {
+                try { onResolved(userId, login!); } catch (Exception ex) { Console.WriteLine($"[identity] apply failed for {userId}: {ex.Message}"); }
+            }
+        }
+        catch (Exception ex)
+        {
+            lock (_lock) { _inflight.Remove(userId); _missUntilUtc[userId] = DateTime.UtcNow.AddMinutes(10); }
+            Console.WriteLine($"[identity] resolve {userId} failed: {ex.Message}");
+        }
+    }
+
+    private async Task<string?> GetAppTokenAsync()
+    {
+        lock (_lock)
+        {
+            if (_appToken != null && _appTokenExpUtc > DateTime.UtcNow.AddMinutes(1)) return _appToken;
+        }
+        using var form = new FormUrlEncodedContent(new[]
+        {
+            new KeyValuePair<string, string>("client_id", _clientId!),
+            new KeyValuePair<string, string>("client_secret", _clientSecret!),
+            new KeyValuePair<string, string>("grant_type", "client_credentials")
+        });
+        using var resp = await Http.PostAsync("https://id.twitch.tv/oauth2/token", form).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            Console.WriteLine($"[identity] app token request failed: {(int)resp.StatusCode}");
+            return null;
+        }
+        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+        if (!root.TryGetProperty("access_token", out var tok)) return null;
+        int expiresIn = root.TryGetProperty("expires_in", out var exp) ? exp.GetInt32() : 3600;
+        lock (_lock)
+        {
+            _appToken = tok.GetString();
+            _appTokenExpUtc = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn));
+        }
+        return _appToken;
+    }
+
+    private async Task<string?> FetchLoginAsync(string userId)
+    {
+        string? token = await GetAppTokenAsync().ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token)) return null;
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.twitch.tv/helix/users?id=" + Uri.EscapeDataString(userId));
+        req.Headers.Add("Client-Id", _clientId);
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode)
+        {
+            Console.WriteLine($"[identity] helix users lookup for {userId} failed: {(int)resp.StatusCode}");
+            return null;
+        }
+        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var u in data.EnumerateArray())
+            {
+                if (u.TryGetProperty("login", out var login) && login.GetString() is { Length: > 0 } l) return l;
+            }
+        }
+        return null;
     }
 }
 
@@ -1141,6 +1284,11 @@ public sealed class BuyResult
 
 public sealed class ServerStore
 {
+    // Set at startup: resolves numeric Twitch user ids to logins via Helix so
+    // colonist bindings can show (and rename pawns to) real viewer names even
+    // when the extension could not supply viewer.login (no Identity Link).
+    public static TwitchIdentityResolver? Identity;
+
     private readonly object _lock = new();
     private readonly Dictionary<string, ChannelState> _channels = new();
     private readonly Dictionary<string, string> _pairingSecrets = new(); // modSecret -> channelId
@@ -2289,8 +2437,41 @@ public sealed class ChannelState
         return _colonists.Values.FirstOrDefault(r => r.thingId == thingId);
     }
 
+    // Backfill real Twitch logins for bindings that only carry the numeric
+    // user id (e.g. raffle winners before Identity Link / historical rows).
+    private void KickIdentityResolve(string? userId, string? displayName)
+    {
+        var resolver = ServerStore.Identity;
+        if (resolver == null || !TwitchIdentityResolver.NeedsResolve(userId, displayName)) return;
+        resolver.ResolveAsync(userId!, (uid, login) =>
+        {
+            lock (_lock)
+            {
+                foreach (var row in _colonists.Values)
+                {
+                    if (row.userId == uid && TwitchIdentityResolver.NeedsResolve(row.userId, row.displayName))
+                    {
+                        row.displayName = login;
+                        row.updatedAt = NowIso();
+                        PersistColonist(row);
+                    }
+                }
+                foreach (var raffle in _raffles.Values)
+                {
+                    if (raffle.WinnerUserId == uid && TwitchIdentityResolver.NeedsResolve(uid, raffle.WinnerDisplayName))
+                    {
+                        raffle.WinnerDisplayName = login;
+                        PersistRaffle(raffle);
+                    }
+                }
+            }
+            Console.WriteLine($"[identity] user {uid} -> {login}");
+        });
+    }
+
     public ColonistRow BindColonist(string thingId, string? userId, string? opaqueId, string? displayName, string source)
     {
+        ColonistRow boundRow;
         lock (_lock)
         {
             var row = FindColonistLocked(thingId);
@@ -2305,8 +2486,10 @@ public sealed class ChannelState
             row.boundSource = source;
             row.updatedAt = NowIso();
             PersistColonist(row);
-            return row;
+            boundRow = row;
         }
+        KickIdentityResolve(boundRow.userId, boundRow.displayName);
+        return boundRow;
     }
 
     public void UnbindColonist(string thingId)
@@ -2326,11 +2509,13 @@ public sealed class ChannelState
 
     public List<ColonistRow> ListColonists(string? colonyId = null)
     {
+        List<ColonistRow> result;
+        List<(string userId, string? displayName)> toResolve;
         lock (_lock)
         {
             string colony = colonyId ?? _activeColonyId ?? "legacy";
             static int StatusRank(string s) => s == "alive" ? 0 : s == "dead" ? 1 : 2;
-            return _colonists.Values
+            result = _colonists.Values
                 .Where(r => r.colonyId == colony)
                 .OrderBy(r => StatusRank(r.status))
                 .ThenBy(r => r.name ?? r.thingId)
@@ -2341,7 +2526,14 @@ public sealed class ChannelState
                     boundSource = r.boundSource, updatedAt = r.updatedAt
                 })
                 .ToList();
+            toResolve = result
+                .Where(r => TwitchIdentityResolver.NeedsResolve(r.userId, r.displayName))
+                .Select(r => (r.userId!, r.displayName))
+                .Distinct()
+                .ToList();
         }
+        foreach (var (uid, disp) in toResolve) KickIdentityResolve(uid, disp);
+        return result;
     }
 
     private void PersistRaffle(Raffle raffle)
