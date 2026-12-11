@@ -933,6 +933,135 @@ window.ColonyCastUI = (function () {
     return { loadCommands: loadCommands };
   }
 
+  // ---- Colonists widget (shared by panel and overlay) -----------------------
+  // Shows the viewer's bound colonist(s), active raffles with enter/leave,
+  // the public roster and an archived (memorial) section.
+  function createColonists(opts) {
+    var countdownTimer = null;
+
+    function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
+
+    function render(data) {
+      var root = opts.containerEl;
+      root.innerHTML = '';
+
+      function sectionHead(text) {
+        var h = document.createElement('div');
+        h.className = 'cc-sect-head';
+        h.textContent = text;
+        root.appendChild(h);
+      }
+      function colonistRow(c, mine) {
+        var row = document.createElement('div');
+        row.className = 'cc-colonist-row' + (mine ? ' mine' : '');
+        var name = document.createElement('span');
+        name.className = 'cc-colonist-name';
+        name.textContent = displayName(c.name || c.thingId);
+        row.appendChild(name);
+        var meta = document.createElement('span');
+        meta.className = 'cc-colonist-meta';
+        meta.textContent = statusText(c.status) +
+          (c.displayName ? ' · ' + c.displayName : (c.userId || c.opaqueId ? ' · bound' : ' · not bound'));
+        row.appendChild(meta);
+        return row;
+      }
+
+      if (data.mine && data.mine.length) {
+        sectionHead('My colonist' + (data.mine.length > 1 ? 's' : ''));
+        data.mine.forEach(function (c) { root.appendChild(colonistRow(c, true)); });
+      }
+
+      (data.raffles || []).filter(function (r) { return r.status === 'open'; }).forEach(function (r) {
+        var card = document.createElement('div');
+        card.className = 'cc-raffle-card';
+        var title = document.createElement('div');
+        title.className = 'cc-raffle-title';
+        title.textContent = 'Raffle: ' + displayName(r.pawnName || r.thingId);
+        card.appendChild(title);
+        var sub = document.createElement('div');
+        sub.className = 'muted';
+        sub.textContent = r.participants + (r.participants === 1 ? ' participant' : ' participants');
+        if (r.endsAt) {
+          sub.appendChild(document.createTextNode(' · '));
+          var cd = document.createElement('span');
+          cd.className = 'poll-countdown cc-raffle-countdown';
+          cd.dataset.endsAt = r.endsAt;
+          sub.appendChild(cd);
+        }
+        card.appendChild(sub);
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cc-action-btn';
+        btn.textContent = r.joined ? 'Leave raffle' : 'Enter raffle';
+        btn.addEventListener('click', function () {
+          authFetch('/twitch/raffles/' + r.id + (r.joined ? '/leave' : '/enter'), { method: 'POST' })
+            .then(function () { load(); })
+            .catch(function (err) { console.log('[ColonyCast] raffle enter/leave failed', err); });
+        });
+        card.appendChild(btn);
+        root.appendChild(card);
+      });
+
+      if (data.publicRoster) {
+        var aliveDead = (data.all || []).filter(function (c) { return c.status !== 'archived'; });
+        var archived = (data.all || []).filter(function (c) { return c.status === 'archived'; });
+        if (aliveDead.length) {
+          sectionHead('Colonists');
+          aliveDead.forEach(function (c) { root.appendChild(colonistRow(c, false)); });
+        }
+        if (archived.length) {
+          var details = document.createElement('details');
+          var summary = document.createElement('summary');
+          summary.className = 'cc-sect-head';
+          summary.textContent = 'Archived (' + archived.length + ')';
+          details.appendChild(summary);
+          archived.forEach(function (c) { details.appendChild(colonistRow(c, false)); });
+          root.appendChild(details);
+        }
+      } else if (!data.mine || !data.mine.length) {
+        var hidden = document.createElement('div');
+        hidden.className = 'muted';
+        hidden.textContent = 'Roster is hidden by the streamer.';
+        root.appendChild(hidden);
+      }
+
+      if (!root.children.length) {
+        root.innerHTML = '<div class="muted">No colonists yet.</div>';
+      }
+      tickCountdowns();
+    }
+
+    function tickCountdowns() {
+      var expired = false;
+      opts.containerEl.querySelectorAll('.cc-raffle-countdown').forEach(function (el) {
+        var ends = Date.parse(el.dataset.endsAt || '');
+        if (isNaN(ends)) return;
+        var left = Math.max(0, Math.ceil((ends - Date.now()) / 1000));
+        el.textContent = 'Ends in ' + left + 's';
+        el.classList.toggle('urgent', left <= 10);
+        if (left <= 0) expired = true;
+      });
+      if (expired) load();
+    }
+
+    function load() {
+      if (!ready()) return Promise.resolve();
+      return authFetch('/twitch/colonists')
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+        .then(function (data) { render(data); })
+        .catch(function (err) { console.log('[ColonyCast] colonists load failed', err); });
+    }
+
+    return {
+      load: load,
+      start: function (intervalMs) {
+        load();
+        if (!countdownTimer) countdownTimer = setInterval(tickCountdowns, 500);
+        if (intervalMs) setInterval(load, intervalMs);
+      }
+    };
+  }
+
   return {
     silverIconEl: silverIconEl,
     displayName: displayName,
@@ -940,6 +1069,7 @@ window.ColonyCastUI = (function () {
     installFilterToggle: installFilterToggle,
     createPolls: createPolls,
     createStore: createStore,
-    createPollForm: createPollForm
+    createPollForm: createPollForm,
+    createColonists: createColonists
   };
 })();

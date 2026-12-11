@@ -152,6 +152,22 @@ IResult? ExtClaims(HttpRequest req, out ExtUser user)
 }
 
 bool IsPrivileged(ExtUser u) => u.Role is "broadcaster" or "moderator" or "editor";
+string IdentityKey(ExtUser u) => !string.IsNullOrEmpty(u.UserId) ? "u:" + u.UserId : "o:" + u.OpaqueId;
+
+IResult CreateRaffleForChannel(string channelId, CreateRaffleRequest body)
+{
+    if (string.IsNullOrEmpty(body.thingId)) return Results.BadRequest(new { error = "thingId required" });
+    int duration = Math.Clamp(body.durationSeconds ?? 120, 0, 3600);
+    var ch = store.Channel(channelId);
+    var (raffle, error) = ch.CreateRaffle(body.thingId, duration);
+    if (error != null)
+    {
+        int status = error == "unknown_colonist" ? 404 : error == "raffle_already_open" ? 409 : 400;
+        return Results.Json(new { error }, statusCode: status);
+    }
+    pubsub.Publish(channelId, new { type = "raffle", raffle = RaffleView.From(raffle!) });
+    return Results.Ok(new { raffle = RaffleView.From(raffle!) });
+}
 bool IsDev(HttpRequest req) => req.Headers["X-Dev-Key"].ToString() == devKey;
 string DevChannel(HttpRequest req) => req.Query["channel"].ToString() is var c && !string.IsNullOrEmpty(c) ? c : "dev";
 
@@ -414,7 +430,8 @@ app.MapGet("/twitch/colonists", (HttpRequest req) =>
     {
         mine,
         all = ch.PublicRoster ? all : new List<ColonistRow>(),
-        publicRoster = ch.PublicRoster
+        publicRoster = ch.PublicRoster,
+        raffles = ch.ListRaffleViews(IdentityKey(u))
     });
 });
 
@@ -426,6 +443,76 @@ app.MapPost("/twitch/colonists/settings", async (HttpRequest req) =>
     if (body == null) return Results.BadRequest(new { error = "publicRoster required" });
     store.Channel(u.ChannelId).PublicRoster = body.publicRoster;
     return Results.Ok(new { publicRoster = body.publicRoster });
+});
+
+// ---- Raffles (colonist giveaway) ----------------------------------------------
+
+app.MapPost("/raffles", async (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<CreateRaffleRequest>();
+    if (body == null) return Results.BadRequest(new { error = "body required" });
+    return CreateRaffleForChannel(chId, body);
+});
+
+app.MapPost("/twitch/raffles", async (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Forbid();
+    var body = await req.ReadFromJsonAsync<CreateRaffleRequest>();
+    if (body == null) return Results.BadRequest(new { error = "body required" });
+    return CreateRaffleForChannel(u.ChannelId, body);
+});
+
+app.MapPost("/twitch/raffles/{id:guid}/enter", (Guid id, HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    var ch = store.Channel(u.ChannelId);
+    var raffle = ch.FindRaffle(id);
+    if (raffle == null || raffle.Status != "open") return Results.NotFound(new { error = "no such open raffle" });
+    var entry = new RaffleEntry
+    {
+        UserKey = IdentityKey(u),
+        UserId = string.IsNullOrEmpty(u.UserId) ? null : u.UserId,
+        OpaqueId = u.OpaqueId,
+        DisplayName = !string.IsNullOrEmpty(u.UserId) ? u.UserId : u.OpaqueId
+    };
+    ch.EnterRaffle(raffle, entry);
+    pubsub.Publish(u.ChannelId, new { type = "raffle", raffle = RaffleView.From(raffle) });
+    return Results.Ok(new { raffle = RaffleView.From(raffle, IdentityKey(u)) });
+});
+
+app.MapPost("/twitch/raffles/{id:guid}/leave", (Guid id, HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    var ch = store.Channel(u.ChannelId);
+    var raffle = ch.FindRaffle(id);
+    if (raffle == null || raffle.Status != "open") return Results.NotFound(new { error = "no such open raffle" });
+    ch.LeaveRaffle(raffle, IdentityKey(u));
+    pubsub.Publish(u.ChannelId, new { type = "raffle", raffle = RaffleView.From(raffle) });
+    return Results.Ok(new { raffle = RaffleView.From(raffle, IdentityKey(u)) });
+});
+
+app.MapPost("/twitch/raffles/{id:guid}/close", (Guid id, HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Forbid();
+    var ch = store.Channel(u.ChannelId);
+    var raffle = ch.DrawRaffle(id);
+    if (raffle == null) return Results.NotFound(new { error = "raffle not found" });
+    pubsub.Publish(u.ChannelId, new { type = "raffle_closed", raffle = RaffleView.From(raffle) });
+    return Results.Ok(new { raffle = RaffleView.From(raffle, IdentityKey(u)) });
+});
+
+app.MapPost("/twitch/raffles/{id:guid}/cancel", (Guid id, HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Forbid();
+    var ch = store.Channel(u.ChannelId);
+    var raffle = ch.CancelRaffle(id);
+    if (raffle == null) return Results.NotFound(new { error = "raffle not found" });
+    pubsub.Publish(u.ChannelId, new { type = "raffle_closed", raffle = RaffleView.From(raffle) });
+    return Results.Ok(new { raffle = RaffleView.From(raffle, IdentityKey(u)) });
 });
 
 // ---- Dev test harness (COLONYCAST_DEV_MODE=true only) -----------------------
@@ -784,6 +871,65 @@ public sealed class ColonistSettingsRequest
     public bool publicRoster { get; set; }
 }
 
+public sealed class CreateRaffleRequest
+{
+    public string? thingId { get; set; }
+    public int? durationSeconds { get; set; } // null = 120; 0 = manual
+}
+
+public sealed class RaffleEntry
+{
+    public string UserKey { get; set; } = ""; // userId if present else opaqueId
+    public string? UserId { get; set; }
+    public string? OpaqueId { get; set; }
+    public string? DisplayName { get; set; }
+}
+
+public sealed class Raffle
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string ThingId { get; set; } = "";
+    public string? PawnName { get; set; }
+    public string Status { get; set; } = "open"; // open | drawn | cancelled
+    public DateTime? EndsAtUtc { get; set; }
+    public string? WinnerUserId { get; set; }
+    public string? WinnerOpaqueId { get; set; }
+    public string? WinnerDisplayName { get; set; }
+    public Dictionary<string, RaffleEntry> Entries { get; } = new();
+}
+
+public sealed class RaffleView
+{
+    public Guid id { get; set; }
+    public string? thingId { get; set; }
+    public string? pawnName { get; set; }
+    public string? status { get; set; }
+    public string? endsAt { get; set; }
+    public int? timeLeftSeconds { get; set; }
+    public int participants { get; set; }
+    public bool joined { get; set; }
+    public string? winnerDisplayName { get; set; }
+
+    public static RaffleView From(Raffle r, string? userKey = null)
+    {
+        int? left = null;
+        if (r.Status == "open" && r.EndsAtUtc != null)
+            left = Math.Max(0, (int)Math.Ceiling((r.EndsAtUtc.Value - DateTime.UtcNow).TotalSeconds));
+        return new RaffleView
+        {
+            id = r.Id,
+            thingId = r.ThingId,
+            pawnName = r.PawnName,
+            status = r.Status,
+            endsAt = r.EndsAtUtc?.ToString("o"),
+            timeLeftSeconds = left,
+            participants = r.Entries.Count,
+            joined = userKey != null && r.Entries.ContainsKey(userKey),
+            winnerDisplayName = r.WinnerDisplayName
+        };
+    }
+}
+
 public sealed class ColonistRow
 {
     public string thingId { get; set; } = "";
@@ -1009,6 +1155,17 @@ public sealed class ServerStore
                 amount INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (poll_id, option_idx, user_id)
             );
+            CREATE TABLE IF NOT EXISTS raffles (
+                id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, thing_id TEXT NOT NULL,
+                pawn_name TEXT, status TEXT NOT NULL DEFAULT 'open',
+                ends_at TEXT, winner_user_id TEXT, winner_opaque_id TEXT, winner_display_name TEXT,
+                created_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS raffle_entries (
+                raffle_id TEXT NOT NULL, user_key TEXT NOT NULL,
+                user_id TEXT, opaque_id TEXT, display_name TEXT, entered_at TEXT,
+                PRIMARY KEY (raffle_id, user_key)
+            );
             CREATE TABLE IF NOT EXISTS colonists (
                 channel_id TEXT NOT NULL, thing_id TEXT NOT NULL,
                 name TEXT, status TEXT NOT NULL DEFAULT 'alive',
@@ -1128,6 +1285,7 @@ public sealed class ChannelState
     private readonly Queue<CommandDto> _queue = new();
     private readonly List<Poll> _polls = new();
     private readonly Dictionary<string, ColonistRow> _colonists = new();
+    private readonly Dictionary<Guid, Raffle> _raffles = new();
     private readonly Dictionary<string, long> _balances = new();
     private readonly Dictionary<string, DateTime> _lastAccrualUtc = new();
     private readonly Dictionary<string, DateTime> _lastGlobalBuyUtc = new();
@@ -1282,6 +1440,46 @@ public sealed class ChannelState
                 storeEnabled = defStore,
                 pollEnabled = defPoll
             });
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, thing_id, pawn_name, status, ends_at, winner_user_id, winner_opaque_id, winner_display_name FROM raffles WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var raffle = new Raffle
+                {
+                    Id = Guid.TryParse(r.GetString(0), out var rid) ? rid : Guid.NewGuid(),
+                    ThingId = r.GetString(1),
+                    PawnName = r.IsDBNull(2) ? null : r.GetString(2),
+                    Status = r.GetString(3),
+                    EndsAtUtc = !r.IsDBNull(4) && DateTime.TryParse(r.GetString(4), out var ends) ? ends.ToUniversalTime() : null,
+                    WinnerUserId = r.IsDBNull(5) ? null : r.GetString(5),
+                    WinnerOpaqueId = r.IsDBNull(6) ? null : r.GetString(6),
+                    WinnerDisplayName = r.IsDBNull(7) ? null : r.GetString(7)
+                };
+                ch._raffles[raffle.Id] = raffle;
+            }
+        }
+        foreach (var raffle in ch._raffles.Values)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT user_key, user_id, opaque_id, display_name FROM raffle_entries WHERE raffle_id = $rid";
+            cmd.Parameters.AddWithValue("$rid", raffle.Id.ToString());
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var entry = new RaffleEntry
+                {
+                    UserKey = r.GetString(0),
+                    UserId = r.IsDBNull(1) ? null : r.GetString(1),
+                    OpaqueId = r.IsDBNull(2) ? null : r.GetString(2),
+                    DisplayName = r.IsDBNull(3) ? null : r.GetString(3)
+                };
+                raffle.Entries[entry.UserKey] = entry;
+            }
         }
 
         using (var cmd = conn.CreateCommand())
@@ -1775,6 +1973,7 @@ public sealed class ChannelState
         lock (_lock)
         {
             int synced = 0;
+            var newlyArchived = new List<string>();
             foreach (var e in entries)
             {
                 if (string.IsNullOrEmpty(e.thingId)) continue;
@@ -1790,10 +1989,12 @@ public sealed class ChannelState
                     if (!string.IsNullOrEmpty(e.name)) row.name = e.name;
                     row.status = status == "gone" ? "archived" : status;
                     row.updatedAt = NowIso();
+                    if (row.status == "archived") newlyArchived.Add(row.thingId);
                 }
                 PersistColonist(row);
                 synced++;
             }
+            if (newlyArchived.Count > 0) CancelRafflesForArchivedColonists(newlyArchived);
             return synced;
         }
     }
@@ -1847,6 +2048,185 @@ public sealed class ChannelState
                 })
                 .ToList();
         }
+    }
+
+    private void PersistRaffle(Raffle raffle)
+    {
+        using var conn = OpenDb(_dbPath);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO raffles (id, channel_id, thing_id, pawn_name, status, ends_at, winner_user_id, winner_opaque_id, winner_display_name, created_at)
+            VALUES ($id, $cid, $thing, $name, $status, $ends, $wuser, $wopaque, $wdisp, $created)
+            ON CONFLICT(id) DO UPDATE SET
+                pawn_name=excluded.pawn_name, status=excluded.status, ends_at=excluded.ends_at,
+                winner_user_id=excluded.winner_user_id, winner_opaque_id=excluded.winner_opaque_id,
+                winner_display_name=excluded.winner_display_name
+            """;
+        cmd.Parameters.AddWithValue("$id", raffle.Id.ToString());
+        cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$thing", raffle.ThingId);
+        cmd.Parameters.AddWithValue("$name", (object?)raffle.PawnName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$status", raffle.Status);
+        cmd.Parameters.AddWithValue("$ends", (object?)raffle.EndsAtUtc?.ToString("o") ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$wuser", (object?)raffle.WinnerUserId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$wopaque", (object?)raffle.WinnerOpaqueId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$wdisp", (object?)raffle.WinnerDisplayName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$created", DateTime.UtcNow.ToString("o"));
+        cmd.ExecuteNonQuery();
+    }
+
+    public (Raffle? Raffle, string? Error) CreateRaffle(string thingId, int durationSeconds)
+    {
+        lock (_lock)
+        {
+            if (!_colonists.TryGetValue(thingId, out var pawn))
+                return (null, "unknown_colonist");
+            if (pawn.status == "archived")
+                return (null, "colonist_archived");
+            if (_raffles.Values.Any(r => r.ThingId == thingId && r.Status == "open"))
+                return (null, "raffle_already_open");
+            var raffle = new Raffle
+            {
+                ThingId = thingId,
+                PawnName = pawn.name,
+                EndsAtUtc = durationSeconds > 0 ? DateTime.UtcNow.AddSeconds(durationSeconds) : null
+            };
+            _raffles[raffle.Id] = raffle;
+            PersistRaffle(raffle);
+            return (raffle, null);
+        }
+    }
+
+    public Raffle? FindRaffle(Guid id)
+    {
+        EnsureRafflesFresh();
+        lock (_lock) return _raffles.TryGetValue(id, out var r) ? r : null;
+    }
+
+    public bool EnterRaffle(Raffle raffle, RaffleEntry entry)
+    {
+        lock (_lock)
+        {
+            if (raffle.Status != "open") return false;
+            raffle.Entries[entry.UserKey] = entry;
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO raffle_entries (raffle_id, user_key, user_id, opaque_id, display_name, entered_at)
+                VALUES ($rid, $key, $uid, $opaque, $disp, $at)
+                ON CONFLICT(raffle_id, user_key) DO UPDATE SET
+                    user_id=excluded.user_id, opaque_id=excluded.opaque_id,
+                    display_name=excluded.display_name, entered_at=excluded.entered_at
+                """;
+            cmd.Parameters.AddWithValue("$rid", raffle.Id.ToString());
+            cmd.Parameters.AddWithValue("$key", entry.UserKey);
+            cmd.Parameters.AddWithValue("$uid", (object?)entry.UserId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$opaque", (object?)entry.OpaqueId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$disp", (object?)entry.DisplayName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$at", DateTime.UtcNow.ToString("o"));
+            cmd.ExecuteNonQuery();
+            return true;
+        }
+    }
+
+    public bool LeaveRaffle(Raffle raffle, string userKey)
+    {
+        lock (_lock)
+        {
+            if (raffle.Status != "open") return false;
+            if (!raffle.Entries.Remove(userKey)) return false;
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM raffle_entries WHERE raffle_id = $rid AND user_key = $key";
+            cmd.Parameters.AddWithValue("$rid", raffle.Id.ToString());
+            cmd.Parameters.AddWithValue("$key", userKey);
+            cmd.ExecuteNonQuery();
+            return true;
+        }
+    }
+
+    public Raffle? DrawRaffle(Guid id)
+    {
+        Raffle? raffle;
+        lock (_lock)
+        {
+            if (!_raffles.TryGetValue(id, out raffle) || raffle.Status != "open") return raffle;
+        }
+        return FinishRaffle(raffle, draw: true);
+    }
+
+    public Raffle? CancelRaffle(Guid id)
+    {
+        Raffle? raffle;
+        lock (_lock)
+        {
+            if (!_raffles.TryGetValue(id, out raffle) || raffle.Status != "open") return raffle;
+        }
+        return FinishRaffle(raffle, draw: false);
+    }
+
+    private Raffle? FinishRaffle(Raffle raffle, bool draw)
+    {
+        RaffleEntry? winner = null;
+        lock (_lock)
+        {
+            if (raffle.Status != "open") return raffle;
+            if (draw && raffle.Entries.Count > 0)
+            {
+                var entries = raffle.Entries.Values.ToList();
+                winner = entries[Random.Shared.Next(entries.Count)];
+                raffle.WinnerUserId = winner.UserId;
+                raffle.WinnerOpaqueId = winner.OpaqueId;
+                raffle.WinnerDisplayName = winner.DisplayName;
+                raffle.Status = "drawn";
+            }
+            else
+            {
+                raffle.Status = "cancelled";
+            }
+            PersistRaffle(raffle);
+        }
+        if (winner != null)
+        {
+            BindColonist(raffle.ThingId, winner.UserId, winner.OpaqueId, winner.DisplayName, "raffle");
+        }
+        return raffle;
+    }
+
+    public void EnsureRafflesFresh()
+    {
+        List<Raffle> expired;
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow;
+            expired = _raffles.Values.Where(r => r.Status == "open" && r.EndsAtUtc != null && r.EndsAtUtc.Value <= now).ToList();
+        }
+        foreach (var r in expired) FinishRaffle(r, draw: true);
+    }
+
+    public List<RaffleView> ListRaffleViews(string? userKey)
+    {
+        EnsureRafflesFresh();
+        lock (_lock)
+        {
+            return _raffles.Values
+                .OrderByDescending(r => r.Status == "open")
+                .ThenByDescending(r => r.EndsAtUtc ?? DateTime.MaxValue)
+                .Select(r => RaffleView.From(r, userKey))
+                .ToList();
+        }
+    }
+
+    // A pawn whose body is gone (archived) can no longer be raffled.
+    public void CancelRafflesForArchivedColonists(IEnumerable<string> thingIds)
+    {
+        var set = thingIds.ToHashSet();
+        List<Raffle> toCancel;
+        lock (_lock)
+        {
+            toCancel = _raffles.Values.Where(r => r.Status == "open" && set.Contains(r.ThingId)).ToList();
+        }
+        foreach (var r in toCancel) FinishRaffle(r, draw: false);
     }
 
     public Poll CreatePoll(string question, List<PollOptionRequest> options, int durationSeconds = 60, int minVotes = 0, string mode = "votes", string tieBehavior = "none")

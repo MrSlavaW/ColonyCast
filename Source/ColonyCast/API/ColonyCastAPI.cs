@@ -267,6 +267,18 @@ namespace ColonyCast
             return result?.colonists;
         }
 
+        public static bool CreateRaffle(string thingId, int durationSeconds)
+        {
+            return Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "raffles"))
+                {
+                    request.Content = JsonBody(new CreateRaffleRequest { thingId = thingId, durationSeconds = durationSeconds });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+        }
+
         public static void UpdateWorld(string world)
         {
             bool ok = Run(async () =>

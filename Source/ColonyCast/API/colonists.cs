@@ -27,6 +27,12 @@ namespace ColonyCast
         public string updatedAt { get; set; }
     }
 
+    public class CreateRaffleRequest
+    {
+        public string thingId { get; set; }
+        public int durationSeconds { get; set; }
+    }
+
     public class ColonistListResponse
     {
         public int synced { get; set; }

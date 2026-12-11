@@ -75,7 +75,7 @@ namespace ColonyCast
 
         private void DrawConnection(Rect inRect)
         {
-            float y = 6f;
+            float y = inRect.y + 6f;
             Color dotColor = StatusColor(out var statusLabel);
             Widgets.DrawBoxSolid(new Rect(0f, y + 3f, 11f, 11f), dotColor);
             Widgets.Label(new Rect(17f, y, 300f, 24f), "Подключение: " + statusLabel);
@@ -181,7 +181,7 @@ namespace ColonyCast
                 // Portrait (alive only; dead/archived get a plain placeholder tile).
                 if (pawnById.TryGetValue(e.thingId, out var pawn) && !pawn.Dead)
                 {
-                    var tex = PortraitsCache.Get(pawn, new Vector2(56f, 56f), pawn.Rotation);
+                    var tex = PortraitsCache.Get(pawn, new Vector2(56f, 56f), Rot4.South);
                     if (tex != null) GUI.DrawTexture(new Rect(x + (cardW - 56f) / 2f, cardY + 6f, 56f, 56f), tex);
                 }
                 else
@@ -272,7 +272,7 @@ namespace ColonyCast
             float y = top + 2f;
             if (shown != null && !shown.Dead)
             {
-                var tex = PortraitsCache.Get(shown, new Vector2(84f, 84f), shown.Rotation);
+                var tex = PortraitsCache.Get(shown, new Vector2(84f, 84f), Rot4.South);
                 if (tex != null) GUI.DrawTexture(new Rect(x0, y, 84f, 84f), tex);
                 y += 92f;
             }
@@ -294,34 +294,21 @@ namespace ColonyCast
 
             if (shown != null && !shown.Dead)
             {
-                Widgets.Label(new Rect(x0, y, inRect.width, 22f),
-                    "Conditions: " + shown.health.hediffSet.hediffs.Count);
-                y += 22f;
-                if (shown.needs?.mood != null)
+                if (Widgets.ButtonText(new Rect(x0, y, 190f, 32f), "Start raffle (2 min)"))
                 {
-                    Widgets.Label(new Rect(x0, y, inRect.width, 22f),
-                        "Mood: " + Math.Round(shown.needs.mood.CurLevelPercentage * 100f) + "%");
-                    y += 22f;
-                }
-                y += 8f;
-                Widgets.Label(new Rect(x0, y, inRect.width, 24f), "Top skills");
-                y += 24f;
-                var topSkills = shown.skills.skills
-                    .OrderByDescending(s => s.Level)
-                    .Take(5)
-                    .ToList();
-                foreach (var sk in topSkills)
-                {
-                    Widgets.Label(new Rect(x0 + 12f, y, inRect.width - 12f, 20f),
-                        $"{sk.def.skillLabel} — {sk.Level}");
-                    y += 20f;
-                }
-                y += 10f;
-                if (Widgets.ButtonText(new Rect(x0, y, 170f, 30f), "Select pawn"))
-                {
-                    SelectPawn(shown);
+                    var target = shown;
+                    System.Threading.Tasks.Task.Run(() =>
+                    {
+                        bool ok = ColonyCastAPI.CreateRaffle(target.ThingID, 120);
+                        Log.Message(ok
+                            ? $"ColonyCast: raffle started for {target.Name?.ToStringFull ?? target.ThingID}."
+                            : "ColonyCast: failed to start raffle (already running, archived, or server unreachable).");
+                    });
                 }
                 y += 40f;
+                Widgets.Label(new Rect(x0, y, inRect.width, 44f),
+                    "Viewers enter from the Colonists tab in the extension.");
+                y += 48f;
             }
 
             Widgets.Label(new Rect(x0, y, inRect.width, 44f),

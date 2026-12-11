@@ -23,6 +23,11 @@
   </div>
 
   <div class="card">
+    <strong>Colonists</strong>
+    <div id="colonistsContent"><span class="muted">Connecting…</span></div>
+  </div>
+
+  <div class="card">
     <strong>Loyalty store</strong>
     <div>Balance: <strong id="balance" class="balance-num"></strong></div>
     <div class="store-toolbar">
@@ -72,11 +77,16 @@
         onFilterStateChange: function (active) { filterBtn.classList.toggle('has-filter', active); }
       });
 
+      var colonistsWidget = ColonyCastUI.createColonists({
+        containerEl: document.getElementById('colonistsContent')
+      });
+
       if (window.ColonyCast && window.ColonyCast.onBroadcast) {
         window.ColonyCast.onBroadcast(function (data) {
           if (!data || typeof data !== 'object') return;
           if (data.type === 'poll' || data.type === 'poll_vote' || data.type === 'poll_closed') polls.load();
           if (data.type === 'store_purchase') store.loadBalance();
+          if (data.type === 'raffle' || data.type === 'raffle_closed') colonistsWidget.load();
         });
       }
 
@@ -85,6 +95,7 @@
           clearInterval(check);
           polls.start(5000);
           store.start(15000);
+          colonistsWidget.start(15000);
         }
       }, 300);
       setTimeout(function () { clearInterval(check); }, 15000);

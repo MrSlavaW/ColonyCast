@@ -5,8 +5,10 @@
   var toggleBtn = document.getElementById('toggleBtn');
   var tabVotes = document.getElementById('tabVotes');
   var tabStore = document.getElementById('tabStore');
+  var tabColonists = document.getElementById('tabColonists');
   var votesView = document.getElementById('votesView');
   var storeView = document.getElementById('storeView');
+  var colonistsView = document.getElementById('colonistsView');
   var adminView = document.getElementById('adminView');
   var adminBtn = document.getElementById('adminBtn');
   var titleEl = document.getElementById('windowTitle');
@@ -33,16 +35,23 @@
   });
   function showTab(which) {
     var votes = which === 'votes';
+    var storeTab = which === 'store';
+    var colonists = which === 'colonists';
     var admin = which === 'admin';
     votesView.hidden = !votes;
-    storeView.hidden = votes || admin;
+    storeView.hidden = !storeTab;
+    colonistsView.hidden = !colonists;
     adminView.hidden = !admin;
     tabVotes.classList.toggle('active', votes);
-    tabStore.classList.toggle('active', !votes && !admin);
+    tabStore.classList.toggle('active', storeTab);
+    if (tabColonists) tabColonists.classList.toggle('active', colonists);
     if (adminBtn) adminBtn.classList.toggle('active', admin);
-    titleEl.textContent = votes ? 'Viewer Voting' : admin ? 'Administration' : 'Silver Store';
-    headerBalance.hidden = votes || admin;
-    if (which === 'store') store.load();
+    titleEl.textContent = votes ? 'Viewer Voting'
+      : colonists ? 'Colonists'
+      : admin ? 'Administration' : 'Silver Store';
+    headerBalance.hidden = !storeTab;
+    if (storeTab) store.load();
+    if (colonists) colonistsWidget.load();
     if (admin) {
       loadAdmin();
       if (!adminStatusTimer) {
@@ -54,6 +63,7 @@
   }
   tabVotes.addEventListener('click', function () { showTab('votes'); });
   tabStore.addEventListener('click', function () { showTab('store'); });
+  if (tabColonists) tabColonists.addEventListener('click', function () { showTab('colonists'); });
   if (adminBtn) {
     adminBtn.addEventListener('click', function () {
       showTab(adminView.hidden ? 'admin' : 'votes');
@@ -81,6 +91,10 @@
     mode: 'grid',
     onBalance: setBalanceDisplay,
     onFilterStateChange: function (active) { filterBtn.classList.toggle('has-filter', active); }
+  });
+
+  var colonistsWidget = ColonyCastUI.createColonists({
+    containerEl: document.getElementById('colonistsContent')
   });
 
   // ---- Administration (privileged roles only; server enforces too) ----
@@ -215,6 +229,7 @@
       if (!data || typeof data !== 'object') return;
       if (data.type === 'poll' || data.type === 'poll_vote' || data.type === 'poll_closed') polls.load();
       if (data.type === 'store_purchase') store.loadBalance();
+      if (data.type === 'raffle' || data.type === 'raffle_closed') colonistsWidget.load();
     });
   }
 
@@ -223,6 +238,7 @@
       clearInterval(check);
       polls.start(5000);
       store.start(15000);
+      colonistsWidget.start(15000);
     }
   }, 300);
   setTimeout(function () { clearInterval(check); }, 15000);
