@@ -618,13 +618,25 @@ window.ColonyCastUI = (function () {
         if (pickerCategory && (c.category || 'Other') !== pickerCategory) return false;
         if (!q) return true;
         return (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.category || '').toLowerCase().indexOf(q) >= 0;
-      }).slice(0, 80);
+      });
       pickerListEl.innerHTML = '';
       if (!items.length) {
         pickerListEl.innerHTML = '<div class="muted">Nothing found. Is the mod connected?</div>';
         return;
       }
-      items.forEach(function (cmd) {
+      // Group by category (priority order) so "All" shows every category section,
+      // not just the first 80 alphabetically-sorted rows.
+      var byCat = {};
+      items.forEach(function (c) {
+        var cat = c.category || 'Other';
+        (byCat[cat] = byCat[cat] || []).push(c);
+      });
+      sortCategories(Object.keys(byCat)).forEach(function (cat) {
+        var head = document.createElement('div');
+        head.className = 'picker-cat-head';
+        head.textContent = cat;
+        pickerListEl.appendChild(head);
+        byCat[cat].forEach(function (cmd) {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'picker-item';
@@ -653,8 +665,9 @@ window.ColonyCastUI = (function () {
           star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
         });
         btn.appendChild(star);
-        btn.addEventListener('click', function () { pickCommand(cmd); });
-        pickerListEl.appendChild(btn);
+          btn.addEventListener('click', function () { pickCommand(cmd); });
+          pickerListEl.appendChild(btn);
+        });
       });
     }
 
