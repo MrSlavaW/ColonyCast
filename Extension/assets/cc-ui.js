@@ -75,18 +75,30 @@ window.ColonyCastUI = (function () {
       if (wagerRow) return wagerRow;
       wagerRow = document.createElement('div');
       wagerRow.className = 'poll-wager';
-      wagerRow.appendChild(document.createTextNode('Your silver wager: '));
+      wagerRow.appendChild(silverIconEl());
+      wagerRow.appendChild(document.createTextNode(' Your wager '));
+      var minus = document.createElement('button');
+      minus.type = 'button'; minus.className = 'qty-btn'; minus.textContent = '−';
+      minus.addEventListener('click', function () {
+        wager = Math.max(1, wager - 1); wagerInput.value = String(wager);
+      });
+      wagerRow.appendChild(minus);
       wagerInput = document.createElement('input');
       wagerInput.type = 'number';
       wagerInput.min = '1';
       wagerInput.value = String(wager);
-      wagerInput.style.width = '80px';
       wagerInput.addEventListener('input', function () {
         var v = parseInt(wagerInput.value || '1', 10);
         wager = isNaN(v) || v < 1 ? 1 : v;
       });
       wagerRow.appendChild(wagerInput);
-      wagerRow.appendChild(document.createTextNode(' — click an option to pour silver on it.'));
+      var plus = document.createElement('button');
+      plus.type = 'button'; plus.className = 'qty-btn'; plus.textContent = '+';
+      plus.addEventListener('click', function () {
+        wager += 1; wagerInput.value = String(wager);
+      });
+      wagerRow.appendChild(plus);
+      wagerRow.appendChild(document.createTextNode(' per click on an option.'));
       if (opts.optionsEl.parentNode) opts.optionsEl.parentNode.insertBefore(wagerRow, opts.optionsEl);
       return wagerRow;
     }
@@ -109,28 +121,54 @@ window.ColonyCastUI = (function () {
         wagerRow.style.display = 'none';
       }
       opts.questionEl.textContent = poll.question;
+      var modeBadge = document.createElement('span');
+      modeBadge.className = 'poll-mode-badge';
+      modeBadge.textContent = poll.mode === 'roulette' ? 'Roulette' : poll.mode === 'silver' ? 'Silver wager' : 'Votes';
+      opts.questionEl.appendChild(document.createTextNode(' '));
+      opts.questionEl.appendChild(modeBadge);
       opts.optionsEl.innerHTML = '';
       var total = poll.options.reduce(function (s, o) { return s + scoreOf(poll, o); }, 0);
+      var maxScore = poll.options.reduce(function (m, o) { return Math.max(m, scoreOf(poll, o)); }, 0);
       poll.options.forEach(function (opt, i) {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'poll-option';
         var score = scoreOf(poll, opt);
         var pct = total > 0 ? Math.round(100 * score / total) : 0;
-        if (currentMode === 'silver') {
-          btn.appendChild(document.createTextNode(displayName(opt.label) + ' — '));
-          btn.appendChild(silverIconEl());
-          btn.appendChild(document.createTextNode(' ' + score + ' (' + pct + '%) · ' + opt.votes + ' voters'));
-        } else {
-          btn.textContent = displayName(opt.label) + ' — ' + opt.votes + ' (' + pct + '%)';
-        }
-        var bar = document.createElement('div');
+        var isLeading = total > 0 && score === maxScore && score > 0;
+        if (isLeading) btn.classList.add('leading');
+        if (opt.myVote || opt.mySilver > 0) btn.classList.add('mine');
+
+        var top = document.createElement('span');
+        top.className = 'poll-opt-top';
+        var label = document.createElement('span');
+        label.className = 'poll-opt-label';
+        label.textContent = displayName(opt.label);
+        top.appendChild(label);
+        var scoreEl = document.createElement('span');
+        scoreEl.className = 'poll-opt-score';
+        if (currentMode === 'silver') scoreEl.appendChild(silverIconEl());
+        scoreEl.appendChild(document.createTextNode(score + ' · ' + pct + '%'));
+        top.appendChild(scoreEl);
+        btn.appendChild(top);
+
+        var bar = document.createElement('span');
         bar.className = 'poll-bar';
-        var fill = document.createElement('div');
+        var fill = document.createElement('span');
         fill.className = 'poll-bar-fill';
         fill.style.width = pct + '%';
         bar.appendChild(fill);
         btn.appendChild(bar);
+
+        var sub = document.createElement('span');
+        sub.className = 'poll-opt-sub';
+        var subText = opt.votes + (opt.votes === 1 ? ' voter' : ' voters');
+        if (currentMode === 'silver' && opt.mySilver > 0) subText += ' · You poured ' + opt.mySilver;
+        if (currentMode !== 'silver' && opt.myVote) subText += ' · Your vote';
+        if (isLeading) subText += ' · Leading';
+        sub.textContent = subText;
+        btn.appendChild(sub);
+
         btn.addEventListener('click', function () { vote(i); });
         opts.optionsEl.appendChild(btn);
       });

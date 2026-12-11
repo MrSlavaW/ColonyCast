@@ -88,8 +88,24 @@
 .poll-bar-fill { height: 100%; background: linear-gradient(90deg, var(--cc-accent), var(--cc-accent-hover)); width: 0; transition: width .45s ease; }
 .poll-countdown { color: var(--cc-gold); font-weight: 700; }
 .poll-countdown.urgent { color: #ff7a7a; }
-.poll-wager { display: flex; align-items: center; gap: 7px; margin: 0 0 10px; font-size: 13px; color: var(--cc-muted); }
-.poll-wager input { width: 80px; }
+.poll-wager {
+  display: flex; align-items: center; gap: 7px; margin: 0 0 12px;
+  font-size: 13px; color: var(--cc-silver);
+  background: var(--cc-panel-3); border: 1px solid var(--cc-border);
+  border-radius: 999px; padding: 6px 12px;
+}
+.poll-wager input { width: 64px; text-align: center; }
+.poll-mode-badge {
+  display: inline-block; vertical-align: middle; margin-left: 6px;
+  font-size: 10px; font-weight: 700; letter-spacing: .5px; text-transform: uppercase;
+  background: var(--cc-accent-dim); color: #fff; border-radius: 999px; padding: 3px 9px;
+}
+.poll-opt-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.poll-opt-label { font-weight: 700; font-size: 15px; }
+.poll-opt-score { color: var(--cc-gold); font-weight: 700; flex: none; }
+.poll-option.leading { border-color: var(--cc-accent); box-shadow: 0 0 0 1px var(--cc-accent-dim); }
+.poll-option.mine { border-color: var(--cc-gold); }
+.poll-opt-sub { display: block; margin-top: 5px; font-size: 12px; color: var(--cc-muted); font-weight: 400; }
 
 /* Poll creator form (shared by Live page and overlay Administration) */
 .opt-row { margin-bottom: 10px; }

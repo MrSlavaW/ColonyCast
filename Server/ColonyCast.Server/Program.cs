@@ -228,7 +228,7 @@ app.MapGet("/twitch/polls/current", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     var ch = store.Channel(u.ChannelId);
-    return Results.Ok(new { poll = ch.CurrentPoll(), lastResult = ch.LastResult });
+    return Results.Ok(new { poll = ch.CurrentPoll(u.OpaqueId), lastResult = ch.LastResult });
 });
 
 app.MapPost("/twitch/polls", async (HttpRequest req) =>
@@ -244,7 +244,7 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
     string tieBehavior = body.tieBehavior is "random" or "all" ? body.tieBehavior : "none";
     var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options, durationSeconds, minVotes, mode, tieBehavior);
     pubsub.Publish(u.ChannelId, new { type = "poll", poll = PollView.From(poll) });
-    return Results.Ok(new { poll = PollView.From(poll) });
+    return Results.Ok(new { poll = PollView.From(poll, u.OpaqueId) });
 });
 
 app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
@@ -262,12 +262,12 @@ app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
         if (!buy.Ok)
             return Results.Json(new { error = buy.Error, message = buy.Message, balance = buy.Balance }, statusCode: 400);
         pubsub.Publish(u.ChannelId, new { type = "poll_vote", poll = PollView.From(poll) });
-        return Results.Ok(new { poll = PollView.From(poll), balance = buy.Balance });
+        return Results.Ok(new { poll = PollView.From(poll, u.OpaqueId), balance = buy.Balance });
     }
     poll.Vote(u.OpaqueId, body.optionIndex);
     store.Channel(u.ChannelId).PersistVote(poll, u.OpaqueId, body.optionIndex);
     pubsub.Publish(u.ChannelId, new { type = "poll_vote", poll = PollView.From(poll) });
-    return Results.Ok(new { poll = PollView.From(poll) });
+    return Results.Ok(new { poll = PollView.From(poll, u.OpaqueId) });
 });
 
 app.MapPost("/twitch/polls/{id:guid}/close", (Guid id, HttpRequest req) =>
@@ -696,6 +696,7 @@ public sealed class PollOption
     public string ActionHash { get; set; } = "";
     public HashSet<string> Voters { get; } = new();
     public long Silver { get; set; } // total silver wagered in "silver" mode
+    public Dictionary<string, long> Contributions { get; } = new(); // userId -> silver poured (silver/roulette)
 }
 
 public sealed class Poll
@@ -732,7 +733,7 @@ public sealed class PollView
 
     public static long ScoreOf(Poll p, PollOption o) => p.Mode is "silver" or "roulette" ? o.Silver : o.Voters.Count;
 
-    public static PollView From(Poll p)
+    public static PollView From(Poll p, string? userId = null)
     {
         int? left = null;
         if (p.Open && p.EndsAtUtc != null)
@@ -748,7 +749,14 @@ public sealed class PollView
             mode = p.Mode,
             tieBehavior = p.TieBehavior,
             totalVotes = (int)p.Options.Sum(o => ScoreOf(p, o)),
-            options = p.Options.Select(o => new PollOptionView { label = o.Label, votes = o.Voters.Count, silver = o.Silver }).ToList()
+            options = p.Options.Select(o => new PollOptionView
+            {
+                label = o.Label,
+                votes = o.Voters.Count,
+                silver = o.Silver,
+                mySilver = userId != null && o.Contributions.TryGetValue(userId, out var mine) ? mine : 0,
+                myVote = userId != null && o.Voters.Contains(userId)
+            }).ToList()
         };
     }
 }
@@ -758,6 +766,8 @@ public sealed class PollOptionView
     public string? label { get; set; }
     public int votes { get; set; }
     public long silver { get; set; }
+    public long mySilver { get; set; }
+    public bool myVote { get; set; }
 }
 
 public sealed class PollResultView
@@ -1219,13 +1229,20 @@ public sealed class ChannelState
                 if (idx >= 0 && idx < poll.Options.Count) poll.Options[idx].Voters.Add(vrr.GetString(1));
             }
             using var scmd = conn.CreateCommand();
-            scmd.CommandText = "SELECT option_idx, SUM(amount) FROM poll_silver WHERE poll_id = $pid GROUP BY option_idx";
+            scmd.CommandText = "SELECT option_idx, user_id, amount FROM poll_silver WHERE poll_id = $pid";
             scmd.Parameters.AddWithValue("$pid", pollId);
             using var srr = scmd.ExecuteReader();
             while (srr.Read())
             {
                 int idx = srr.GetInt32(0);
-                if (idx >= 0 && idx < poll.Options.Count) poll.Options[idx].Silver = srr.GetInt64(1);
+                if (idx >= 0 && idx < poll.Options.Count)
+                {
+                    var opt = poll.Options[idx];
+                    long amt = srr.GetInt64(2);
+                    opt.Contributions[srr.GetString(1)] = amt;
+                    opt.Silver += amt;
+                    opt.Voters.Add(srr.GetString(1));
+                }
             }
         }
 
@@ -1653,6 +1670,8 @@ public sealed class ChannelState
             PersistBalance(userId);
             poll.Options[optionIndex].Silver += amount;
             poll.Options[optionIndex].Voters.Add(userId);
+            poll.Options[optionIndex].Contributions[userId] =
+                poll.Options[optionIndex].Contributions.GetValueOrDefault(userId) + amount;
             PersistSilver(poll, optionIndex, userId, amount);
             return BuyResult.Success(newBalance);
         }
@@ -1697,13 +1716,13 @@ public sealed class ChannelState
             tx.Commit();
         }
     }
-    public PollView? CurrentPoll()
+    public PollView? CurrentPoll(string? userId = null)
     {
         EnsurePollsFresh();
         lock (_lock)
         {
             var open = _polls.LastOrDefault(p => p.Open);
-            return open == null ? null : PollView.From(open);
+            return open == null ? null : PollView.From(open, userId);
         }
     }
 
