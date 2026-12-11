@@ -171,7 +171,7 @@ app.MapGet("/twitch/store", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     string q = (req.Query["q"].ToString() ?? "").Trim().ToLowerInvariant();
-    int limit = int.TryParse(req.Query["limit"].ToString(), out var lim) ? Math.Clamp(lim, 1, 100) : 30;
+    int limit = int.TryParse(req.Query["limit"].ToString(), out var lim) ? Math.Clamp(lim, 1, 2000) : 30;
     var ch = store.Channel(u.ChannelId);
     return Results.Ok(new
     {

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ColonyCast</title>
+  <link rel="stylesheet" href="assets/overlay.css" />
+  <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
+</head>
+<body>
+  <div id="status" class="status warn" hidden></div>
+
+  <div id="ccWindow" class="window" hidden>
+    <div class="window-header">
+      <span id="windowTitle">Viewer Voting</span>
+      <span id="headerBalance" hidden></span>
+    </div>
+
+    <section id="votesView" class="view">
+      <div id="pollEmpty" class="empty">
+        <div class="empty-logo" id="emptyLogo"></div>
+        <div>There are no polls to display yet</div>
+      </div>
+      <div id="pollBody" hidden>
+        <div id="pollQuestion" class="poll-question"></div>
+        <div id="pollOptions"></div>
+        <div id="pollMeta" class="muted"></div>
+      </div>
+      <div id="lastResult" class="last-result" hidden></div>
+    </section>
+
+    <section id="storeView" class="view" hidden>
+      <div class="store-toolbar">
+        <input id="storeFilter" type="search" placeholder="Filter Items" />
+        <span id="storeBalance" class="balance"></span>
+      </div>
+      <div id="storeGroups" class="store-groups"></div>
+      <div id="storeMsg" class="muted"></div>
+    </section>
+
+    <div class="window-footer">
+      <button type="button" id="tabVotes" class="tab active">Votes</button>
+      <button type="button" id="tabStore" class="tab">Store</button>
+      <button type="button" id="closeBtn" class="logo-btn" aria-label="Close ColonyCast"></button>
+    </div>
+  </div>
+
+  <button type="button" id="toggleBtn" class="toggle-btn" aria-label="Open ColonyCast"></button>
+
+  <script src="assets/extension.js"></script>
+  <script src="assets/overlay.js"></script>
+</body>
+</html>

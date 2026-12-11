@@ -1,0 +1,95 @@
+/* ColonyCast overlay: transparent over the video, window anchored bottom-right.
+   Visual reference: the original RimConnect overlay (dark slate window,
+   Votes/Store tabs in the footer, star toggle button in the corner). */
+html, body { margin: 0; padding: 0; background: transparent; font-family: sans-serif; color: #efeff1; overflow: hidden; }
+
+.toggle-btn {
+  position: fixed; right: 12px; bottom: 64px; width: 44px; height: 44px;
+  border-radius: 8px; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(18, 26, 36, .92) url('star.svg') center / 30px no-repeat;
+  cursor: pointer; pointer-events: auto; z-index: 20;
+}
+.toggle-btn:hover { background-color: rgba(145, 71, 255, .35); }
+
+.window {
+  position: fixed; right: 12px; bottom: 116px; width: min(420px, calc(100vw - 24px));
+  max-height: calc(100vh - 140px); display: flex; flex-direction: column;
+  background: rgba(18, 26, 36, .97); border: 1px solid rgba(255,255,255,.12);
+  border-radius: 8px; overflow: hidden; pointer-events: auto; z-index: 19;
+  box-shadow: 0 8px 32px rgba(0,0,0,.5);
+}
+.window[hidden] { display: none; }
+
+.window-header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 14px; font-weight: 600; border-bottom: 1px solid rgba(255,255,255,.08);
+}
+.balance { color: #e6c87a; font-weight: 600; }
+
+.view { padding: 12px 14px; overflow-y: auto; min-height: 180px; }
+.view[hidden] { display: none; }
+
+.window-footer {
+  display: flex; align-items: stretch; justify-content: flex-end; gap: 2px;
+  border-top: 1px solid rgba(255,255,255,.08); padding: 6px 8px;
+  background: rgba(10, 16, 24, .9);
+}
+.tab {
+  background: transparent; color: #adadb8; border: 0; border-bottom: 2px solid transparent;
+  padding: 6px 12px; cursor: pointer; font-size: 14px;
+}
+.tab.active { color: #fff; border-bottom-color: #9147ff; }
+.logo-btn {
+  width: 36px; height: 36px; margin-left: 6px; border-radius: 6px; cursor: pointer;
+  border: 1px solid rgba(255,255,255,.25); background: #2a3646 url('star.svg') center / 24px no-repeat;
+}
+
+.empty { text-align: center; color: #adadb8; padding: 48px 0; }
+.empty-logo {
+  width: 56px; height: 56px; margin: 0 auto 12px; opacity: .5;
+  background: url('star.svg') center / contain no-repeat;
+}
+
+.poll-question { font-weight: 600; margin-bottom: 10px; }
+.poll-option {
+  display: block; width: 100%; text-align: left; margin: 0 0 8px; padding: 10px 12px;
+  background: #1f2b3a; color: #efeff1; border: 1px solid rgba(255,255,255,.12);
+  border-radius: 6px; cursor: pointer; position: relative;
+}
+.poll-option:hover { border-color: #9147ff; }
+.poll-bar { height: 6px; background: rgba(255,255,255,.12); border-radius: 3px; margin-top: 8px; overflow: hidden; }
+.poll-bar-fill { height: 100%; background: #9147ff; width: 0; }
+.muted { color: #adadb8; font-size: 12px; }
+.last-result { margin-top: 12px; padding: 10px; background: #16202d; border-radius: 6px; font-size: 13px; }
+
+.store-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.store-toolbar input {
+  flex: 1; background: #0e151f; color: #efeff1; border: 1px solid rgba(255,255,255,.18);
+  border-radius: 4px; padding: 8px 10px;
+}
+.store-groups { overflow-y: auto; }
+.store-category { font-weight: 700; margin: 14px 0 8px; }
+.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.item-card {
+  background: #1f2b3a; border: 1px solid rgba(255,255,255,.10); border-radius: 6px;
+  padding: 10px; text-align: center;
+}
+.item-name { font-size: 13px; font-weight: 600; min-height: 32px; overflow: hidden; }
+.item-cost { color: #e6c87a; font-size: 13px; margin: 6px 0; }
+.item-card input[type="number"] {
+  width: 42px; background: #0e151f; color: #efeff1; border: 1px solid rgba(255,255,255,.2);
+  border-radius: 4px; padding: 3px 4px; text-align: center;
+}
+.buy-btn {
+  width: 100%; margin-top: 8px; padding: 7px 0; border: 0; border-radius: 4px;
+  background: #9147ff; color: #fff; cursor: pointer; font-weight: 600;
+}
+.buy-btn:disabled { background: #3a4656; color: #8a93a1; cursor: default; }
+
+.status {
+  position: fixed; left: 12px; bottom: 64px; max-width: 320px; padding: 8px 10px;
+  border-radius: 6px; font-size: 12px; pointer-events: none;
+}
+.status.ok { background: #123d1e; }
+.status.warn { background: #3d2c12; }
+.status[hidden] { display: none; }

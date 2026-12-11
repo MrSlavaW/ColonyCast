@@ -1,10 +1,20 @@
 # ColonyCast — Twitch extension front-end
 
 Static pages served by the EBS during local development (same origin):
-- `panel.html` — viewer panel (poll display / store land here)
-- `config.html` — broadcaster setup shown during installation (mod pairing secret lands here)
-- `live.html` — broadcaster live config (poll creation lands here)
+- `panel.html` — viewer panel below the player (polls + loyalty store)
+- `overlay.html` — viewer overlay over the video: star toggle button + anchored
+  Votes/Store window, grouped store grid with amount inputs (like the original)
+- `config.html` — broadcaster setup shown during installation (mod pairing secret)
+- `live.html` — broadcaster live config (poll creation)
 - `assets/extension.js` — Extension Helper auth + EBS calls (`/twitch/whoami`)
+- `assets/overlay.js` / `assets/overlay.css` / `assets/star.svg` — overlay view
+
+To enable the overlay in the console: create a new extension version with both
+**Panel** and **Overlay** types checked, set the Overlay path to `overlay.html`
+on the Asset Hosting tab, then install/activate the overlay slot on your channel
+(Creator Dashboard → Extensions → overlay slot). The launcher icon viewers click
+is the extension logo from the version page (Version Summary icon) — supply a
+72x72+ star logo there when preparing the version.
 
 ## Local test on your own channel
 
