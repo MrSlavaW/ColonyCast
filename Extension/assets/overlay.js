@@ -165,7 +165,14 @@
       var cat = i.category || 'Other';
       (byCat[cat] = byCat[cat] || []).push(i);
     });
-    Object.keys(byCat).sort().forEach(function (cat) {
+    // Original starts with Colonists; keep important storefront categories first.
+    var catOrder = ['Colonists', 'Event', 'Item', 'Gear', 'Apparel', 'Orbital', 'Weather', 'Health effect'];
+    Object.keys(byCat).sort(function (a, b) {
+      var ia = catOrder.indexOf(a), ib = catOrder.indexOf(b);
+      if (ia === -1) ia = 999;
+      if (ib === -1) ib = 999;
+      return ia !== ib ? ia - ib : a.localeCompare(b);
+    }).forEach(function (cat) {
       var h = document.createElement('div');
       h.className = 'store-category';
       h.textContent = cat;

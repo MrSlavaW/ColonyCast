@@ -1,21 +1,29 @@
 /* ColonyCast overlay: transparent over the video, window anchored bottom-right.
    Visual reference: the original RimConnect overlay (dark slate window,
    Votes/Store tabs in the footer, star toggle button in the corner). */
-html, body { margin: 0; padding: 0; background: transparent; font-family: sans-serif; color: #efeff1; overflow: hidden; }
+html, body { margin: 0; padding: 0; background: transparent; font-family: sans-serif; color: #efeff1; overflow: hidden; color-scheme: dark; }
+
+/* Anchor container keeps the window directly above the toggle button
+   regardless of the overlay iframe's actual size inside the player. */
+.cc-anchor {
+  position: fixed; right: 12px; bottom: 64px; z-index: 20;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
+  pointer-events: none;
+}
 
 .toggle-btn {
-  position: fixed; right: 12px; bottom: 64px; width: 44px; height: 44px;
+  width: 44px; height: 44px; flex: none;
   border-radius: 8px; border: 1px solid rgba(255,255,255,.25);
   background: rgba(18, 26, 36, .92) url('star.svg') center / 30px no-repeat;
-  cursor: pointer; pointer-events: auto; z-index: 20;
+  cursor: pointer; pointer-events: auto;
 }
 .toggle-btn:hover { background-color: rgba(145, 71, 255, .35); }
 
 .window {
-  position: fixed; right: 12px; bottom: 116px; width: min(420px, calc(100vw - 24px));
-  max-height: calc(100vh - 140px); display: flex; flex-direction: column;
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - 140px)); display: flex; flex-direction: column;
   background: rgba(18, 26, 36, .97); border: 1px solid rgba(255,255,255,.12);
-  border-radius: 8px; overflow: hidden; pointer-events: auto; z-index: 19;
+  border-radius: 8px; overflow: hidden; pointer-events: auto;
   box-shadow: 0 8px 32px rgba(0,0,0,.5);
 }
 .window[hidden] { display: none; }
@@ -62,7 +70,12 @@ html, body { margin: 0; padding: 0; background: transparent; font-family: sans-s
 .muted { color: #adadb8; font-size: 12px; }
 .last-result { margin-top: 12px; padding: 10px; background: #16202d; border-radius: 6px; font-size: 13px; }
 
+#storeBalance { display: none; } /* balance shown once in the header, like the original */
+
 .store-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.view, .store-groups { scrollbar-width: thin; scrollbar-color: #3a4656 transparent; }
+.view::-webkit-scrollbar, .store-groups::-webkit-scrollbar { width: 8px; }
+.view::-webkit-scrollbar-thumb, .store-groups::-webkit-scrollbar-thumb { background: #3a4656; border-radius: 4px; }
 .store-toolbar input {
   flex: 1; background: #0e151f; color: #efeff1; border: 1px solid rgba(255,255,255,.18);
   border-radius: 4px; padding: 8px 10px;
