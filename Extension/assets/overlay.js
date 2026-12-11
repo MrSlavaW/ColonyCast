@@ -19,6 +19,7 @@
   }
 
   function authFetch(path, options) { return window.ColonyCast.authFetch(path, options); }
+  function ready() { return window.ColonyCast && window.ColonyCast.state.ready; }
 
   function openWindow() {
     win.hidden = false;
