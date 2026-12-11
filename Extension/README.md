@@ -18,8 +18,12 @@ Prereqs: extension draft in the Twitch Developer Console (status "Local test"),
 1. In the dev console, open the extension version → **Asset Hosting** tab:
    - Testing Base URI: `https://localhost:8443/` (8080 is taken by Steam on this machine)
    - Panel path: `panel.html`, Configuration path: `config.html`, Live Config path: `live.html`
-2. Copy the **Extension Secret** from the console (Access tab in the new console).
-   Never commit it; set it only in your shell:
+2. Get the shared secret: open the extension's **Settings** page in the dev console
+   (not a version page) → left panel **Secret Keys** → copy the active **Key**
+   (or **Create New Secret** and copy the generated base64 key; note its activation
+   timestamp — JWTs are signed with it only after it becomes active).
+   The 30-char id in the console URL is the Client ID, not the secret.
+   Never commit the secret; set it only in your shell:
    ```powershell
    $env:COLONYCAST_TWITCH_EXT_SECRET = '<paste secret here>'
    ```
