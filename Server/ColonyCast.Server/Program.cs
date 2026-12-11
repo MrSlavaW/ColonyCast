@@ -238,7 +238,7 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
     var body = await req.ReadFromJsonAsync<CreatePollRequest>();
     if (body == null || string.IsNullOrWhiteSpace(body.question) || body.options == null || body.options.Count < 2)
         return Results.BadRequest(new { error = "question and at least 2 options required" });
-    int durationSeconds = Math.Clamp(body.durationSeconds ?? 60, 0, 600);
+    int durationSeconds = Math.Clamp(body.durationSeconds ?? 60, 0, 3600);
     int minVotes = Math.Clamp(body.minVotes ?? 0, 0, 100000);
     string mode = body.mode == "silver" ? "silver" : "votes";
     var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options, durationSeconds, minVotes, mode);

@@ -55,7 +55,10 @@
           <option value="60" selected>60 sec</option>
           <option value="120">2 min</option>
           <option value="300">5 min</option>
+          <option value="custom">Custom…</option>
         </select>
+        <input id="durationCustom" type="number" min="1" max="3600" placeholder="seconds"
+               style="width:96px;display:none" />
       </label>
       <span class="seg" role="radiogroup" aria-label="Poll mode">
         <label><input type="radio" name="pollMode" value="votes" checked /><span>Votes</span></label>
@@ -244,7 +247,14 @@
       document.getElementById('createBtn').addEventListener('click', function () {
         var options = selectedOptions();
         if (options.length < 2) { log('Pick at least 2 options (click a search result).'); return; }
-        var duration = parseInt(document.getElementById('durationSel').value, 10) || 0;
+        var durationSel = document.getElementById('durationSel');
+        var duration;
+        if (durationSel.value === 'custom') {
+          duration = parseInt(document.getElementById('durationCustom').value || '0', 10);
+          if (!duration || duration < 1) { log('Enter a custom duration in seconds (1–3600).'); return; }
+        } else {
+          duration = parseInt(durationSel.value, 10) || 0;
+        }
         var minVotes = parseInt(document.getElementById('minVotes').value || '0', 10) || 0;
         window.ColonyCast.authFetch('/twitch/polls', {
           method: 'POST',
@@ -285,6 +295,12 @@
           })
           .catch(function (err) { log('Failed: ' + err.message); });
       }
+
+      document.getElementById('durationSel').addEventListener('change', function () {
+        var custom = this.value === 'custom';
+        document.getElementById('durationCustom').style.display = custom ? '' : 'none';
+        if (custom) document.getElementById('durationCustom').focus();
+      });
 
       closeBtn.addEventListener('click', function () { finishPoll('/close'); });
       cancelBtn.addEventListener('click', function () { finishPoll('/cancel'); });
