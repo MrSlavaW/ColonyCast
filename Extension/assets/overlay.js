@@ -131,13 +131,12 @@
       authFetch('/twitch/pairing')
         .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
         .then(function (data) {
+          // Secret is never rendered anywhere; the Copy button uses the stored value.
           adminPairSecret = data.modSecret;
-          // Secret is never rendered: masked placeholder only, copy button uses the stored value.
-          document.getElementById('adminPairSecret').textContent = '••••••••••••••••••••';
           document.getElementById('adminServerUrl').textContent = data.serverUrl;
         })
         .catch(function (err) {
-          document.getElementById('adminPairSecret').textContent = 'Failed: ' + err.message;
+          document.getElementById('adminServerUrl').textContent = 'Failed to load: ' + err.message;
         });
     }
     if (!adminCommandsLoaded) {

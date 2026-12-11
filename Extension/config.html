@@ -16,7 +16,6 @@
     <p class="muted">Your mod pairing secret. Paste it into the ColonyCast mod settings
     together with the server URL below, then click Connect in the mod.
     <strong>Do not show this secret on stream.</strong></p>
-    <pre id="pairSecret">—</pre>
     <div>Server URL: <code id="serverUrl">—</code></div>
     <p><button id="copyBtn" type="button">Copy secret</button></p>
     <pre id="whoami">—</pre>
@@ -24,7 +23,6 @@
   <script src="assets/extension.js"></script>
   <script>
     (function () {
-      var secretEl = document.getElementById('pairSecret');
       var urlEl = document.getElementById('serverUrl');
       var copyBtn = document.getElementById('copyBtn');
       var currentSecret = null;
@@ -34,13 +32,12 @@
         window.ColonyCast.authFetch('/twitch/pairing')
           .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
           .then(function (data) {
-            currentSecret = data.modSecret;
             // Never render the secret itself; the Copy button puts it on the clipboard.
-            secretEl.textContent = '••••••••••••••••••••';
+            currentSecret = data.modSecret;
             urlEl.textContent = data.serverUrl;
           })
           .catch(function (err) {
-            secretEl.textContent = 'Failed to load pairing secret: ' + err.message;
+            urlEl.textContent = 'Failed to load pairing: ' + err.message;
           });
       }
 
