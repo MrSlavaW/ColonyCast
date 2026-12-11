@@ -42,8 +42,16 @@ namespace ColonyCast
 
         public Dictionary<string, ColonistBinding> bindings = new Dictionary<string, ColonistBinding>();
 
-        // Rows returned by the server after a sync; applied on the main thread next tick.
-        public List<ColonistRow> PendingRows;
+        // Viewer silver balances as of this save (identity key -> amount).
+        // The save is authoritative: adopted by the server at session start,
+        // refreshed from the server on every sync during the session.
+        public Dictionary<string, long> balances = new Dictionary<string, long>();
+
+        // Set on load/new colony: next sync adopts these balances into the server.
+        public bool AdoptPending = true;
+
+        // Sync response returned by the server; applied on the main thread next tick.
+        public ColonistListResponse PendingResponse;
 
         public ColonistRegistryComponent(Game game)
         {
@@ -61,6 +69,22 @@ namespace ColonyCast
             if (string.IsNullOrEmpty(colonyId)) colonyId = System.Guid.NewGuid().ToString("N");
             Scribe_Collections.Look(ref bindings, "colonistBindings", LookMode.Deep);
             if (bindings == null) bindings = new Dictionary<string, ColonistBinding>();
+            Scribe_Collections.Look(ref balances, "balances", LookMode.Value);
+            if (balances == null) balances = new Dictionary<string, long>();
+        }
+
+        public override void FinalizeInit()
+        {
+            base.FinalizeInit();
+            if (string.IsNullOrEmpty(colonyId)) colonyId = System.Guid.NewGuid().ToString("N");
+            AdoptPending = true;
+            // Upgrade the startup token to a colony-scoped one now that the save is loaded.
+            if (!string.IsNullOrEmpty(ColonyCastSettings.secret) &&
+                ColonyCastAPI.AuthSecret(ColonyCastSettings.secret, out var tok, colonyId))
+            {
+                ColonyCastSettings.token = tok;
+                ColonyCastSettings.initialiseSuccessful = true;
+            }
         }
 
         public ColonistBinding EnsureBinding(string thingId, string pawnName = null)
@@ -75,6 +99,20 @@ namespace ColonyCast
                 b.pawnName = pawnName;
             }
             return b;
+        }
+
+        public void ApplySyncResponse(ColonistListResponse resp)
+        {
+            if (resp == null) return;
+            ApplyServerRows(resp.colonists);
+            if (resp.balances != null)
+            {
+                balances.Clear();
+                foreach (var e in resp.balances)
+                {
+                    if (!string.IsNullOrEmpty(e.userId)) balances[e.userId] = e.balance;
+                }
+            }
         }
 
         public void ApplyServerRows(List<ColonistRow> rows)

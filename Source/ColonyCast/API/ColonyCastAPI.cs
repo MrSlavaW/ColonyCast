@@ -109,13 +109,14 @@ namespace ColonyCast
             catch (Exception e) { Log.Warning("ColonyCastAPI request failed: " + e.Message); return false; }
         }
 
-        public static bool AuthSecret(string secret, out string response)
+        public static bool AuthSecret(string secret, out string response, string colonyId = null)
         {
             string capturedToken = null;
             bool ok = Run(async () =>
             {
                 var payload = new AuthMod();
                 payload.secret = secret;
+                payload.colonyId = colonyId;
                 using (var request = new HttpRequestMessage(HttpMethod.Post, "auth/mod"))
                 {
                     request.Content = JsonBody(payload);
@@ -254,17 +255,23 @@ namespace ColonyCast
             if (!ok) Log.Warning($"Failed to acknowledge {number} commands; they will be redelivered.");
         }
 
-        public static List<ColonistRow> SyncColonists(List<ColonistRosterEntry> entries, string colonyId, string colonyName)
+        public static ColonistListResponse SyncColonists(List<ColonistRosterEntry> entries, string colonyId, string colonyName, bool adoptBalances, List<BalanceSnapshotEntry> balances)
         {
-            var result = Run(async () =>
+            return Run(async () =>
             {
                 using (var request = AuthedRequest(HttpMethod.Post, "colonists/sync"))
                 {
-                    request.Content = JsonBody(new ColonistSyncRequest { colonists = entries, colonyId = colonyId, colonyName = colonyName });
+                    request.Content = JsonBody(new ColonistSyncRequest
+                    {
+                        colonists = entries,
+                        colonyId = colonyId,
+                        colonyName = colonyName,
+                        adoptBalances = adoptBalances,
+                        balances = balances
+                    });
                     return await SendJsonAsync<ColonistListResponse>(request).ConfigureAwait(false);
                 }
             });
-            return result?.colonists;
         }
 
         public static bool BindColonist(string thingId, string userId, string opaqueId, string displayName)

@@ -62,6 +62,7 @@ window.ColonyCastUI = (function () {
   //       questionEl, optionsEl, metaEl, lastResultEl (optional)
   function createPolls(opts) {
     var currentMode = 'votes';
+    var sessionActive = true;
     var wager = 10;
     var wagerRow = null;
     var wagerInput = null;
@@ -114,7 +115,7 @@ window.ColonyCastUI = (function () {
       currentMode = (poll.mode === 'silver' || poll.mode === 'roulette') ? 'silver' : 'votes';
       if (opts.emptyEl) opts.emptyEl.hidden = true;
       if (opts.containerEl) opts.containerEl.hidden = false;
-      if (currentMode === 'silver') {
+      if (currentMode === 'silver' && sessionActive) {
         ensureWagerRow();
         wagerRow.style.display = '';
       } else if (wagerRow) {
@@ -169,6 +170,7 @@ window.ColonyCastUI = (function () {
         sub.textContent = subText;
         btn.appendChild(sub);
 
+        btn.disabled = !sessionActive;
         btn.addEventListener('click', function () { vote(i); });
         opts.optionsEl.appendChild(btn);
       });
@@ -176,6 +178,7 @@ window.ColonyCastUI = (function () {
         opts.metaEl.textContent = currentMode === 'silver'
           ? total + ' silver poured.'
           : total + ' vote(s). Click an option to vote.';
+        if (!sessionActive) opts.metaEl.textContent += ' Colony is offline.';
       }
       if (opts.metaEl) {
         endsAtMs = poll.endsAt ? Date.parse(poll.endsAt) : null;
@@ -227,6 +230,7 @@ window.ColonyCastUI = (function () {
       return authFetch('/twitch/polls/current')
         .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
         .then(function (data) {
+          if (data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
           render(data.poll);
           renderLastResult(data.lastResult);
         })
@@ -262,6 +266,7 @@ window.ColonyCastUI = (function () {
   //       mode: "grid" (overlay cards) | "list" (panel rows), onBalance(balance)
   function createStore(opts) {
     var balance = 0;
+    var sessionActive = true;
     var allItems = [];
     var activeCategory = null; // null = All
     var cooldownUntil = {};    // actionHash -> ts ms
@@ -406,7 +411,7 @@ window.ColonyCastUI = (function () {
           btn.appendChild(silverIconEl());
           btn.appendChild(document.createTextNode(String(total)));
         }
-        btn.disabled = cooling || balance < total;
+        btn.disabled = cooling || !sessionActive || balance < total;
       }
       minus.addEventListener('click', function () {
         qtyVal = Math.max(1, qtyVal - 1); qtySpan.textContent = String(qtyVal); refreshBtn();
@@ -447,7 +452,7 @@ window.ColonyCastUI = (function () {
       btn.textContent = 'Buy';
       function refreshBtn() {
         var cooling = Date.now() < (cooldownUntil[item.actionHash] || 0);
-        btn.disabled = cooling || balance < item.costSilverStore;
+        btn.disabled = cooling || !sessionActive || balance < item.costSilverStore;
       }
       btn.addEventListener('click', function () { buy(item, 1, refreshBtn); });
       row.appendChild(btn);
@@ -488,6 +493,7 @@ window.ColonyCastUI = (function () {
       return authFetch('/twitch/store?limit=2000')
         .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
         .then(function (data) {
+          if (data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
           balance = data.balance;
           allItems = data.items;
           onBalance();
@@ -503,6 +509,7 @@ window.ColonyCastUI = (function () {
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (data) {
           if (!data) return;
+          if (data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
           balance = data.balance;
           onBalance();
           render();
@@ -939,6 +946,7 @@ window.ColonyCastUI = (function () {
   function createColonists(opts) {
     var countdownTimer = null;
     var archivedOpen = false;
+    var sessionActive = true;
 
     function findScroller() {
       var el = opts.containerEl;
@@ -952,6 +960,7 @@ window.ColonyCastUI = (function () {
     function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
 
     function render(data) {
+      if (data && data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
       var root = opts.containerEl;
       var scroller = findScroller();
       var savedScrollTop = scroller ? scroller.scrollTop : 0;
@@ -1005,6 +1014,7 @@ window.ColonyCastUI = (function () {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'cc-action-btn';
+        btn.disabled = !sessionActive;
         btn.textContent = r.joined ? 'Leave raffle' : 'Enter raffle';
         btn.addEventListener('click', function () {
           authFetch('/twitch/raffles/' + r.id + (r.joined ? '/leave' : '/enter'), {

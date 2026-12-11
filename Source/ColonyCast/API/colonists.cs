@@ -15,6 +15,14 @@ namespace ColonyCast
         public List<ColonistRosterEntry> colonists { get; set; }
         public string colonyId { get; set; }
         public string colonyName { get; set; }
+        public bool adoptBalances { get; set; }
+        public List<BalanceSnapshotEntry> balances { get; set; }
+    }
+
+    public class BalanceSnapshotEntry
+    {
+        public string userId { get; set; }
+        public long balance { get; set; }
     }
 
     public class ColonistRow
@@ -48,5 +56,6 @@ namespace ColonyCast
     {
         public int synced { get; set; }
         public List<ColonistRow> colonists { get; set; }
+        public List<BalanceSnapshotEntry> balances { get; set; }
     }
 }

@@ -8,6 +8,7 @@ namespace ColonyCast
     public class AuthMod
     {
         public string secret = ColonyCastSettings.secret;
+        public string colonyId;
     }
 
     public class AuthModResponse

@@ -83,11 +83,11 @@ var pubsub = new PubSubSender(
 static string B64Url(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 static string B64UrlBytes(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-string IssueModToken(string channelId)
+string IssueModToken(string channelId, string colonyId = "legacy")
 {
     string header = B64Url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
     long exp = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
-    string payload = B64Url($"{{\"sub\":\"{channelId}\",\"exp\":{exp}}}");
+    string payload = B64Url($"{{\"sub\":\"{channelId}\",\"colony\":\"{colonyId}\",\"exp\":{exp}}}");
     using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(jwtKey));
     return $"{header}.{payload}.{B64UrlBytes(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{header}.{payload}")))}";
 }
@@ -120,6 +120,7 @@ static bool VerifyHs256Jwt(string token, byte[] key, out JsonDocument? payload)
 }
 
 // Returns channel id from a valid mod Bearer token, else null.
+// Any valid mod request counts as session heartbeat for that channel.
 string? ModTokenChannel(HttpRequest req)
 {
     string auth = req.Headers.Authorization.ToString();
@@ -127,8 +128,29 @@ string? ModTokenChannel(HttpRequest req)
     if (!VerifyHs256Jwt(auth["Bearer ".Length..], Encoding.UTF8.GetBytes(jwtKey), out var payload) || payload == null) return null;
     using (payload)
     {
-        return payload.RootElement.TryGetProperty("sub", out var sub) ? sub.GetString() : null;
+        var chId = payload.RootElement.TryGetProperty("sub", out var sub) ? sub.GetString() : null;
+        if (chId != null) store.Channel(chId).TouchModSession();
+        return chId;
     }
+}
+
+string ModTokenColonyId(HttpRequest req)
+{
+    string auth = req.Headers.Authorization.ToString();
+    if (!auth.StartsWith("Bearer ")) return "legacy";
+    if (!VerifyHs256Jwt(auth["Bearer ".Length..], Encoding.UTF8.GetBytes(jwtKey), out var payload) || payload == null) return "legacy";
+    using (payload)
+    {
+        return payload.RootElement.TryGetProperty("colony", out var c) && c.GetString() is { } s && !string.IsNullOrEmpty(s) ? s : "legacy";
+    }
+}
+
+// Mutating viewer interactions require a live mod session (colony loaded & polling).
+IResult? SessionGate(string channelId)
+{
+    return store.Channel(channelId).SessionActive
+        ? null
+        : Results.Json(new { error = "session_offline", message = "Colony is not loaded in the game right now." }, statusCode: 409);
 }
 
 // Verifies the Twitch extension JWT. On failure returns an IResult error to return.
@@ -216,7 +238,7 @@ app.MapGet("/twitch/balance", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     var ch = store.Channel(u.ChannelId);
-    return Results.Ok(new { balance = ch.AccrueAndBalance(u.OpaqueId), silverAwardPoints = ch.SilverAwardPoints });
+    return Results.Ok(new { balance = ch.AccrueAndBalance(u.OpaqueId), silverAwardPoints = ch.SilverAwardPoints, sessionActive = ch.SessionActive });
 });
 
 app.MapGet("/twitch/store", (HttpRequest req) =>
@@ -228,13 +250,15 @@ app.MapGet("/twitch/store", (HttpRequest req) =>
     return Results.Ok(new
     {
         balance = ch.AccrueAndBalance(u.OpaqueId),
-        items = ch.StoreItems(q, limit)
+        items = ch.StoreItems(q, limit),
+        sessionActive = ch.SessionActive
     });
 });
 
 app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    if (SessionGate(u.ChannelId) is { } gate) return gate;
     var body = await req.ReadFromJsonAsync<BuyRequest>();
     if (body == null || string.IsNullOrEmpty(body.actionHash))
         return Results.BadRequest(new { error = "actionHash required" });
@@ -254,13 +278,14 @@ app.MapGet("/twitch/polls/current", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     var ch = store.Channel(u.ChannelId);
-    return Results.Ok(new { poll = ch.CurrentPoll(u.OpaqueId), lastResult = ch.LastResult });
+    return Results.Ok(new { poll = ch.CurrentPoll(u.OpaqueId), lastResult = ch.LastResult, sessionActive = ch.SessionActive });
 });
 
 app.MapPost("/twitch/polls", async (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     if (!IsPrivileged(u)) return Results.Forbid();
+    if (SessionGate(u.ChannelId) is { } gate) return gate;
     var body = await req.ReadFromJsonAsync<CreatePollRequest>();
     if (body == null || string.IsNullOrWhiteSpace(body.question) || body.options == null || body.options.Count < 2)
         return Results.BadRequest(new { error = "question and at least 2 options required" });
@@ -276,6 +301,7 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
 app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    if (SessionGate(u.ChannelId) is { } gate) return gate;
     var body = await req.ReadFromJsonAsync<VoteRequest>();
     if (body == null) return Results.BadRequest(new { error = "optionIndex required" });
     var poll = store.Channel(u.ChannelId).FindPoll(id);
@@ -328,7 +354,8 @@ app.MapPost("/auth/mod", async (HttpRequest req) =>
     if (body == null || string.IsNullOrEmpty(body.secret)) return Results.Unauthorized();
     string? channel = store.ChannelByModSecret(body.secret, globalModSecret);
     if (channel == null) return Results.Unauthorized();
-    return Results.Ok(new AuthModResponse { token = IssueModToken(channel) });
+    string colony = string.IsNullOrEmpty(body.colonyId) ? "legacy" : body.colonyId!;
+    return Results.Ok(new AuthModResponse { token = IssueModToken(channel, colony) });
 });
 
 app.MapPost("/command/valid", async (HttpRequest req) =>
@@ -356,14 +383,14 @@ app.MapPost("/command/options", async (HttpRequest req) =>
 app.MapGet("/command/list", (HttpRequest req) =>
 {
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
-    return Results.Ok(new { commands = store.Channel(chId).PeekQueue() });
+    return Results.Ok(new { commands = store.Channel(chId).PeekQueue(ModTokenColonyId(req)) });
 });
 
 app.MapDelete("/command/list", (HttpRequest req) =>
 {
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
     int n = int.TryParse(req.Query["toDelete"].ToString(), out var v) ? v : 0;
-    store.Channel(chId).AckQueue(n);
+    store.Channel(chId).AckQueue(n, ModTokenColonyId(req));
     return Results.Ok(new { success = true });
 });
 
@@ -397,11 +424,12 @@ app.MapPost("/colonists/sync", async (HttpRequest req) =>
     var body = await req.ReadFromJsonAsync<ColonistSyncRequest>();
     var ch = store.Channel(chId);
     string colonyId = string.IsNullOrEmpty(body?.colonyId) ? (ch.ActiveColonyId ?? "legacy") : body!.colonyId!;
+    if (body?.adoptBalances == true) ch.AdoptBalances(colonyId, body.balances);
     int synced = body?.colonists != null ? ch.UpsertRoster(body.colonists, colonyId) : 0;
     // Return only this colony's synced rows, so other saves on the same channel
     // do not leak their (archived) pawns into this save's local registry.
     var rows = ch.ListColonists(colonyId);
-    return Results.Ok(new { synced, colonists = rows });
+    return Results.Ok(new { synced, colonists = rows, balances = ch.ListBalances(colonyId), sessionActive = true });
 });
 
 app.MapGet("/colonists", (HttpRequest req) =>
@@ -441,7 +469,8 @@ app.MapGet("/twitch/colonists", (HttpRequest req) =>
         mine,
         all = ch.PublicRoster ? all : new List<ColonistRow>(),
         publicRoster = ch.PublicRoster,
-        raffles = ch.ListRaffleViews(IdentityKey(u))
+        raffles = ch.ListRaffleViews(IdentityKey(u)),
+        sessionActive = ch.SessionActive
     });
 });
 
@@ -477,6 +506,7 @@ app.MapPost("/twitch/raffles", async (HttpRequest req) =>
 app.MapPost("/twitch/raffles/{id:guid}/enter", async (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    if (SessionGate(u.ChannelId) is { } gate) return gate;
     RaffleEnterRequest? enterBody = null;
     try { enterBody = await req.ReadFromJsonAsync<RaffleEnterRequest>(); } catch { /* body optional */ }
     var ch = store.Channel(u.ChannelId);
@@ -498,6 +528,7 @@ app.MapPost("/twitch/raffles/{id:guid}/enter", async (Guid id, HttpRequest req) 
 app.MapPost("/twitch/raffles/{id:guid}/leave", (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    if (SessionGate(u.ChannelId) is { } gate) return gate;
     var ch = store.Channel(u.ChannelId);
     var raffle = ch.FindRaffle(id);
     if (raffle == null || raffle.Status != "open") return Results.NotFound(new { error = "no such open raffle" });
@@ -773,7 +804,7 @@ public sealed class PubSubSender
 
 public readonly record struct ExtUser(string ChannelId, string OpaqueId, string Role, string UserId = "");
 
-public sealed class AuthModRequest { public string? secret { get; set; } }
+public sealed class AuthModRequest { public string? secret { get; set; } public string? colonyId { get; set; } }
 public sealed class AuthModResponse { public string? token { get; set; } }
 public sealed class PostWorldBody { public string? world { get; set; } }
 public sealed class ConfigBody { public int silverAwardPoints { get; set; } }
@@ -817,6 +848,7 @@ public sealed class CommandDto
     public string? actionHash { get; set; }
     public int amount { get; set; }
     public string? boughtBy { get; set; }
+    public string? colonyId { get; set; } // server-internal queue scoping
 }
 
 public sealed class PollOptionRequest
@@ -872,6 +904,14 @@ public sealed class ColonistSyncRequest
     public List<ColonistRosterEntry>? colonists { get; set; }
     public string? colonyId { get; set; }
     public string? colonyName { get; set; }
+    public bool adoptBalances { get; set; }
+    public List<BalanceSnapshotEntry>? balances { get; set; }
+}
+
+public sealed class BalanceSnapshotEntry
+{
+    public string? userId { get; set; }
+    public long balance { get; set; }
 }
 
 public sealed class ColonistBindRequest
@@ -910,6 +950,7 @@ public sealed class RaffleEntry
 public sealed class Raffle
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string ColonyId { get; set; } = "legacy";
     public string ThingId { get; set; } = "";
     public string? PawnName { get; set; }
     public string Status { get; set; } = "open"; // open | drawn | cancelled
@@ -979,6 +1020,7 @@ public sealed class PollOption
 public sealed class Poll
 {
     public Guid Id { get; set; } = Guid.NewGuid();
+    public string ColonyId { get; set; } = "legacy";
     public string Question { get; set; } = "";
     public List<PollOption> Options { get; } = new();
     public bool Open { get; set; } = true;
@@ -1150,10 +1192,10 @@ public sealed class ServerStore
                 PRIMARY KEY (channel_id, action_hash)
             );
             CREATE TABLE IF NOT EXISTS balances (
-                channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
+                channel_id TEXT NOT NULL, colony_id TEXT NOT NULL DEFAULT 'legacy', user_id TEXT NOT NULL,
                 balance INTEGER NOT NULL DEFAULT 0,
                 last_accrual_utc TEXT,
-                PRIMARY KEY (channel_id, user_id)
+                PRIMARY KEY (channel_id, colony_id, user_id)
             );
             CREATE TABLE IF NOT EXISTS command_queue (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1254,6 +1296,32 @@ public sealed class ServerStore
             cleanup.CommandText = "DELETE FROM colonists WHERE colony_id = 'legacy' AND status = 'archived' AND user_id IS NULL AND opaque_id IS NULL";
             cleanup.ExecuteNonQuery();
         }
+        AddColumnIfMissing("balances", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
+        {
+            // Rebuild balances PK to include colony_id (SQLite cannot alter PK).
+            using var check = conn.CreateCommand();
+            check.CommandText = "SELECT sql FROM sqlite_master WHERE type='table' AND name='balances'";
+            string? sql = check.ExecuteScalar() as string;
+            if (sql != null && !sql.Contains("PRIMARY KEY (channel_id, colony_id, user_id)"))
+            {
+                using var mig = conn.CreateCommand();
+                mig.CommandText = """
+                    CREATE TABLE balances_new (
+                        channel_id TEXT NOT NULL, colony_id TEXT NOT NULL DEFAULT 'legacy', user_id TEXT NOT NULL,
+                        balance INTEGER NOT NULL DEFAULT 0, last_accrual_utc TEXT,
+                        PRIMARY KEY (channel_id, colony_id, user_id)
+                    );
+                    INSERT INTO balances_new (channel_id, colony_id, user_id, balance, last_accrual_utc)
+                    SELECT channel_id, 'legacy', user_id, balance, last_accrual_utc FROM balances;
+                    DROP TABLE balances;
+                    ALTER TABLE balances_new RENAME TO balances;
+                    """;
+                mig.ExecuteNonQuery();
+            }
+        }
+        AddColumnIfMissing("polls", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
+        AddColumnIfMissing("command_queue", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
+        AddColumnIfMissing("raffles", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
         AddColumnIfMissing("polls", "mode", "TEXT NOT NULL DEFAULT 'votes'");
         AddColumnIfMissing("polls", "tie_behavior", "TEXT NOT NULL DEFAULT 'none'");
         AddColumnIfMissing("last_results", "enqueued_count", "INTEGER NOT NULL DEFAULT 0");
@@ -1345,7 +1413,13 @@ public sealed class ChannelState
     private readonly List<Poll> _polls = new();
     private readonly Dictionary<string, ColonistRow> _colonists = new();
     private readonly Dictionary<Guid, Raffle> _raffles = new();
-    private readonly Dictionary<string, long> _balances = new();
+    private readonly Dictionary<string, long> _balances = new(); // key: colonyId|userId
+    private DateTime _lastModSeenUtc = DateTime.MinValue;
+
+    public void TouchModSession() { _lastModSeenUtc = DateTime.UtcNow; }
+    public bool SessionActive => _lastModSeenUtc != DateTime.MinValue && (DateTime.UtcNow - _lastModSeenUtc) < TimeSpan.FromSeconds(90);
+    private string ColonyKey(string colonyId, string userId) => colonyId + "|" + userId;
+    private string ResolveColony(string? colonyId) => !string.IsNullOrEmpty(colonyId) ? colonyId! : (_activeColonyId ?? "legacy");
     private readonly Dictionary<string, DateTime> _lastAccrualUtc = new();
     private readonly Dictionary<string, DateTime> _lastGlobalBuyUtc = new();
     private readonly Dictionary<string, DateTime> _lastLocalBuyUtc = new(); // key: userId|actionHash
@@ -1513,7 +1587,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, thing_id, pawn_name, status, ends_at, winner_user_id, winner_opaque_id, winner_display_name FROM raffles WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT id, thing_id, pawn_name, status, ends_at, winner_user_id, winner_opaque_id, winner_display_name, colony_id FROM raffles WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -1527,7 +1601,8 @@ public sealed class ChannelState
                     EndsAtUtc = !r.IsDBNull(4) && DateTime.TryParse(r.GetString(4), out var ends) ? ends.ToUniversalTime() : null,
                     WinnerUserId = r.IsDBNull(5) ? null : r.GetString(5),
                     WinnerOpaqueId = r.IsDBNull(6) ? null : r.GetString(6),
-                    WinnerDisplayName = r.IsDBNull(7) ? null : r.GetString(7)
+                    WinnerDisplayName = r.IsDBNull(7) ? null : r.GetString(7),
+                    ColonyId = r.IsDBNull(8) ? "legacy" : r.GetString(8)
                 };
                 ch._raffles[raffle.Id] = raffle;
             }
@@ -1553,14 +1628,15 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT user_id, balance, last_accrual_utc FROM balances WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT colony_id, user_id, balance, last_accrual_utc FROM balances WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
-                ch._balances[r.GetString(0)] = r.GetInt64(1);
-                if (!r.IsDBNull(2) && DateTime.TryParse(r.GetString(2), out var ts))
-                    ch._lastAccrualUtc[r.GetString(0)] = ts.ToUniversalTime();
+                string key = r.GetString(0) + "|" + r.GetString(1);
+                ch._balances[key] = r.GetInt64(2);
+                if (!r.IsDBNull(3) && DateTime.TryParse(r.GetString(3), out var ts))
+                    ch._lastAccrualUtc[key] = ts.ToUniversalTime();
             }
         }
 
@@ -1589,23 +1665,24 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT action_hash, amount, bought_by FROM command_queue WHERE channel_id = $cid ORDER BY seq";
+            cmd.CommandText = "SELECT colony_id, action_hash, amount, bought_by FROM command_queue WHERE channel_id = $cid ORDER BY seq";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 ch._queue.Enqueue(new CommandDto
                 {
-                    actionHash = r.GetString(0),
-                    amount = r.GetInt32(1),
-                    boughtBy = r.IsDBNull(2) ? null : r.GetString(2)
+                    colonyId = r.GetString(0),
+                    actionHash = r.GetString(1),
+                    amount = r.GetInt32(2),
+                    boughtBy = r.IsDBNull(3) ? null : r.GetString(3)
                 });
             }
         }
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, question, open, ends_at, min_votes, cancelled, mode, tie_behavior FROM polls WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT id, question, open, ends_at, min_votes, cancelled, mode, tie_behavior, colony_id FROM polls WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -1619,7 +1696,8 @@ public sealed class ChannelState
                     MinVotes = r.GetInt32(4),
                     Cancelled = r.GetInt32(5) != 0,
                     Mode = r.IsDBNull(6) ? "votes" : r.GetString(6),
-                    TieBehavior = r.IsDBNull(7) ? "none" : r.GetString(7)
+                    TieBehavior = r.IsDBNull(7) ? "none" : r.GetString(7),
+                    ColonyId = r.IsDBNull(8) ? "legacy" : r.GetString(8)
                 };
                 poll.Finished = !poll.Open;
                 ch._polls.Add(poll);
@@ -1867,11 +1945,13 @@ public sealed class ChannelState
     {
         lock (_lock)
         {
+            command.colonyId ??= ResolveColony(null);
             _queue.Enqueue(command);
             using var conn = OpenDb(_dbPath);
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO command_queue (channel_id, action_hash, amount, bought_by) VALUES ($cid, $hash, $amount, $by)";
+            cmd.CommandText = "INSERT INTO command_queue (channel_id, colony_id, action_hash, amount, bought_by) VALUES ($cid, $colony, $hash, $amount, $by)";
             cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$colony", command.colonyId);
             cmd.Parameters.AddWithValue("$hash", command.actionHash ?? "");
             cmd.Parameters.AddWithValue("$amount", command.amount);
             cmd.Parameters.AddWithValue("$by", (object?)command.boughtBy ?? DBNull.Value);
@@ -1879,19 +1959,33 @@ public sealed class ChannelState
         }
     }
 
-    public List<CommandDto> PeekQueue() { lock (_lock) return _queue.ToList(); }
-
-    public void AckQueue(int count)
+    public List<CommandDto> PeekQueue(string? colonyId = null)
     {
+        string colony = ResolveColony(colonyId);
+        lock (_lock) return _queue.Where(c => (c.colonyId ?? "legacy") == colony).ToList();
+    }
+
+    public void AckQueue(int count, string? colonyId = null)
+    {
+        string colony = ResolveColony(colonyId);
         lock (_lock)
         {
-            for (int i = 0; i < count && _queue.Count > 0; i++) _queue.Dequeue();
+            int remaining = count;
+            var kept = new Queue<CommandDto>();
+            foreach (var c in _queue)
+            {
+                if (remaining > 0 && (c.colonyId ?? "legacy") == colony) { remaining--; continue; }
+                kept.Enqueue(c);
+            }
+            _queue.Clear();
+            foreach (var c in kept) _queue.Enqueue(c);
             if (count > 0)
             {
                 using var conn = OpenDb(_dbPath);
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = "DELETE FROM command_queue WHERE seq IN (SELECT seq FROM command_queue WHERE channel_id = $cid ORDER BY seq LIMIT $n)";
+                cmd.CommandText = "DELETE FROM command_queue WHERE seq IN (SELECT seq FROM command_queue WHERE channel_id = $cid AND colony_id = $colony ORDER BY seq LIMIT $n)";
                 cmd.Parameters.AddWithValue("$cid", ChannelId);
+                cmd.Parameters.AddWithValue("$colony", colony);
                 cmd.Parameters.AddWithValue("$n", count);
                 cmd.ExecuteNonQuery();
             }
@@ -1900,54 +1994,153 @@ public sealed class ChannelState
 
     // Loyalty silver: lazily award SilverAwardPoints per 2 minutes of elapsed
     // time since the viewer's last accrual, whenever they interact.
-    public long AccrueAndBalance(string userId)
+    public long AccrueAndBalance(string userId, string? colonyId = null)
     {
+        string colony = ResolveColony(colonyId);
+        string key = ColonyKey(colony, userId);
         lock (_lock)
         {
             var now = DateTime.UtcNow;
-            if (!_lastAccrualUtc.TryGetValue(userId, out var last))
+            if (!_lastAccrualUtc.TryGetValue(key, out var last))
             {
-                _lastAccrualUtc[userId] = now;
-                PersistBalance(userId);
-                return _balances.GetValueOrDefault(userId);
+                _lastAccrualUtc[key] = now;
+                PersistBalance(userId, colony);
+                return _balances.GetValueOrDefault(key);
             }
             long wholePeriods = (long)((now - last).TotalMinutes / 2);
             if (wholePeriods > 0 && SilverAwardPoints > 0)
             {
                 long award = wholePeriods * SilverAwardPoints;
-                _balances[userId] = _balances.GetValueOrDefault(userId) + award;
-                _lastAccrualUtc[userId] = last.AddMinutes(wholePeriods * 2);
-                PersistBalance(userId);
+                _balances[key] = _balances.GetValueOrDefault(key) + award;
+                _lastAccrualUtc[key] = last.AddMinutes(wholePeriods * 2);
+                PersistBalance(userId, colony);
             }
-            return _balances.GetValueOrDefault(userId);
+            return _balances.GetValueOrDefault(key);
         }
     }
 
-    public void Grant(string userId, long amount)
+    public void Grant(string userId, long amount, string? colonyId = null)
     {
+        string colony = ResolveColony(colonyId);
+        string key = ColonyKey(colony, userId);
         lock (_lock)
         {
-            _balances[userId] = _balances.GetValueOrDefault(userId) + amount;
-            _lastAccrualUtc.TryAdd(userId, DateTime.UtcNow);
-            PersistBalance(userId);
+            _balances[key] = _balances.GetValueOrDefault(key) + amount;
+            _lastAccrualUtc.TryAdd(key, DateTime.UtcNow);
+            PersistBalance(userId, colony);
         }
     }
 
-    private void PersistBalance(string userId)
+    private void PersistBalance(string userId, string colony)
     {
+        string key = ColonyKey(colony, userId);
         using var conn = OpenDb(_dbPath);
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO balances (channel_id, user_id, balance, last_accrual_utc)
-            VALUES ($cid, $uid, $bal, $last)
-            ON CONFLICT(channel_id, user_id) DO UPDATE SET
+            INSERT INTO balances (channel_id, colony_id, user_id, balance, last_accrual_utc)
+            VALUES ($cid, $colony, $uid, $bal, $last)
+            ON CONFLICT(channel_id, colony_id, user_id) DO UPDATE SET
                 balance = excluded.balance, last_accrual_utc = excluded.last_accrual_utc
             """;
         cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$colony", colony);
         cmd.Parameters.AddWithValue("$uid", userId);
-        cmd.Parameters.AddWithValue("$bal", _balances.GetValueOrDefault(userId));
-        cmd.Parameters.AddWithValue("$last", _lastAccrualUtc.TryGetValue(userId, out var t) ? t.ToString("o") : (object)DBNull.Value);
+        cmd.Parameters.AddWithValue("$bal", _balances.GetValueOrDefault(key));
+        cmd.Parameters.AddWithValue("$last", _lastAccrualUtc.TryGetValue(key, out var t) ? t.ToString("o") : (object)DBNull.Value);
         cmd.ExecuteNonQuery();
+    }
+
+    // Save-authoritative adoption: the colony's balances from the save file replace
+    // the server cache at session start. Empty snapshot + existing legacy balances
+    // adopts the legacy balances into this colony instead of wiping them.
+    public List<BalanceSnapshotEntry> AdoptBalances(string colonyId, List<BalanceSnapshotEntry>? entries)
+    {
+        lock (_lock)
+        {
+            CancelOpenPollsAndRafflesForColony(colonyId);
+            var colonyKeys = _balances.Keys.Where(k => k.StartsWith(colonyId + "|")).ToList();
+            bool hasEntries = entries != null && entries.Count > 0;
+            if (!hasEntries && colonyKeys.Count == 0 && colonyId != "legacy")
+            {
+                var legacy = _balances.Where(kv => kv.Key.StartsWith("legacy|")).ToList();
+                if (legacy.Count > 0)
+                {
+                    // One-time migration: legacy balances move into this colony and
+                    // are deleted from legacy so later colonies start clean.
+                    foreach (var (oldKey, bal) in legacy)
+                    {
+                        string userId = oldKey.Substring("legacy|".Length);
+                        string key = ColonyKey(colonyId, userId);
+                        _balances[key] = bal;
+                        if (_lastAccrualUtc.TryGetValue(oldKey, out var ts)) _lastAccrualUtc[key] = ts;
+                        PersistBalance(userId, colonyId);
+                        _balances.Remove(oldKey);
+                        _lastAccrualUtc.Remove(oldKey);
+                    }
+                    using var conn = OpenDb(_dbPath);
+                    using var del = conn.CreateCommand();
+                    del.CommandText = "DELETE FROM balances WHERE channel_id = $cid AND colony_id = 'legacy'";
+                    del.Parameters.AddWithValue("$cid", ChannelId);
+                    del.ExecuteNonQuery();
+                }
+            }
+            else if (hasEntries)
+            {
+                foreach (var key in colonyKeys) _balances.Remove(key);
+                using (var conn = OpenDb(_dbPath))
+                {
+                    using var del = conn.CreateCommand();
+                    del.CommandText = "DELETE FROM balances WHERE channel_id = $cid AND colony_id = $colony";
+                    del.Parameters.AddWithValue("$cid", ChannelId);
+                    del.Parameters.AddWithValue("$colony", colonyId);
+                    del.ExecuteNonQuery();
+                }
+                foreach (var e in entries!)
+                {
+                    if (string.IsNullOrEmpty(e.userId)) continue;
+                    string key = ColonyKey(colonyId, e.userId);
+                    _balances[key] = e.balance;
+                    _lastAccrualUtc.TryAdd(key, DateTime.UtcNow);
+                    PersistBalance(e.userId, colonyId);
+                }
+            }
+            return ListBalances(colonyId);
+        }
+    }
+
+    // On session adoption the previous session's open polls/raffles for this colony
+    // are cancelled (balances are overwritten by the save snapshot right after).
+    private void CancelOpenPollsAndRafflesForColony(string colonyId)
+    {
+        using var conn = OpenDb(_dbPath);
+        foreach (var poll in _polls.Where(p => p.ColonyId == colonyId && p.Open).ToList())
+        {
+            poll.Open = false;
+            poll.Cancelled = true;
+            poll.Finished = true;
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "UPDATE polls SET open = 0, cancelled = 1 WHERE id = $pid";
+            cmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+            cmd.ExecuteNonQuery();
+        }
+        foreach (var raffle in _raffles.Values.Where(r => r.ColonyId == colonyId && r.Status == "open").ToList())
+        {
+            raffle.Status = "cancelled";
+            PersistRaffle(raffle);
+        }
+    }
+
+    public List<BalanceSnapshotEntry> ListBalances(string? colonyId = null)
+    {
+        string colony = ResolveColony(colonyId);
+        lock (_lock)
+        {
+            string prefix = colony + "|";
+            return _balances
+                .Where(kv => kv.Key.StartsWith(prefix))
+                .Select(kv => new BalanceSnapshotEntry { userId = kv.Key.Substring(prefix.Length), balance = kv.Value })
+                .ToList();
+        }
     }
 
     public List<object> StoreItems(string query, int limit)
@@ -1984,7 +2177,8 @@ public sealed class ChannelState
             if (opt.storeEnabled == false)
                 return BuyResult.Fail("disabled", "This item is not available in the store.");
 
-            long balance = AccrueAndBalance(userId);
+            string colony = ResolveColony(null);
+            long balance = AccrueAndBalance(userId, colony);
             long cost = (long)opt.costSilverStore * amount;
             if (cost < 0 || balance < cost)
                 return BuyResult.Fail("insufficient_silver", $"Need {cost} silver, balance is {balance}.");
@@ -2003,11 +2197,11 @@ public sealed class ChannelState
             }
 
             long newBalance = balance - cost;
-            _balances[userId] = newBalance;
-            PersistBalance(userId);
+            _balances[ColonyKey(colony, userId)] = newBalance;
+            PersistBalance(userId, colony);
             _lastGlobalBuyUtc[actionHash] = now;
             _lastLocalBuyUtc[localKey] = now;
-            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId }); // persisted enqueue; mod binds colonists to this identity
+            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId, colonyId = colony }); // persisted enqueue; mod binds colonists to this identity
             return BuyResult.Success(newBalance);
         }
     }
@@ -2144,8 +2338,8 @@ public sealed class ChannelState
         using var conn = OpenDb(_dbPath);
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO raffles (id, channel_id, thing_id, pawn_name, status, ends_at, winner_user_id, winner_opaque_id, winner_display_name, created_at)
-            VALUES ($id, $cid, $thing, $name, $status, $ends, $wuser, $wopaque, $wdisp, $created)
+            INSERT INTO raffles (id, channel_id, colony_id, thing_id, pawn_name, status, ends_at, winner_user_id, winner_opaque_id, winner_display_name, created_at)
+            VALUES ($id, $cid, $colony, $thing, $name, $status, $ends, $wuser, $wopaque, $wdisp, $created)
             ON CONFLICT(id) DO UPDATE SET
                 pawn_name=excluded.pawn_name, status=excluded.status, ends_at=excluded.ends_at,
                 winner_user_id=excluded.winner_user_id, winner_opaque_id=excluded.winner_opaque_id,
@@ -2153,6 +2347,7 @@ public sealed class ChannelState
             """;
         cmd.Parameters.AddWithValue("$id", raffle.Id.ToString());
         cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$colony", raffle.ColonyId);
         cmd.Parameters.AddWithValue("$thing", raffle.ThingId);
         cmd.Parameters.AddWithValue("$name", (object?)raffle.PawnName ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$status", raffle.Status);
@@ -2177,6 +2372,7 @@ public sealed class ChannelState
                 return (null, "raffle_already_open");
             var raffle = new Raffle
             {
+                ColonyId = pawn.colonyId,
                 ThingId = thingId,
                 PawnName = pawn.name,
                 EndsAtUtc = durationSeconds > 0 ? DateTime.UtcNow.AddSeconds(durationSeconds) : null
@@ -2324,6 +2520,7 @@ public sealed class ChannelState
         EnsurePollsFresh();
         var poll = new Poll
         {
+            ColonyId = _activeColonyId ?? "legacy",
             Question = question,
             MinVotes = minVotes,
             Mode = mode is "silver" or "roulette" ? mode : "votes",
@@ -2355,7 +2552,8 @@ public sealed class ChannelState
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = tx;
-                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open, ends_at, min_votes, cancelled, mode, tie_behavior) VALUES ($id, $cid, $q, 1, $ends, $minv, 0, $mode, $tie)";
+                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open, ends_at, min_votes, cancelled, mode, tie_behavior, colony_id) VALUES ($id, $cid, $q, 1, $ends, $minv, 0, $mode, $tie, $colony)";
+                cmd.Parameters.AddWithValue("$colony", poll.ColonyId);
                 cmd.Parameters.AddWithValue("$id", poll.Id.ToString());
                 cmd.Parameters.AddWithValue("$cid", ChannelId);
                 cmd.Parameters.AddWithValue("$q", poll.Question);
@@ -2392,12 +2590,13 @@ public sealed class ChannelState
     {
         lock (_lock)
         {
-            long balance = AccrueAndBalance(userId);
+            string colony = poll.ColonyId;
+            long balance = AccrueAndBalance(userId, colony);
             if (amount <= 0) return BuyResult.Fail("invalid_amount", "Amount must be positive.");
             if (balance < amount) return BuyResult.Fail("insufficient_silver", $"Need {amount} silver, balance is {balance}.");
             long newBalance = balance - amount;
-            _balances[userId] = newBalance;
-            PersistBalance(userId);
+            _balances[ColonyKey(colony, userId)] = newBalance;
+            PersistBalance(userId, colony);
             poll.Options[optionIndex].Silver += amount;
             poll.Options[optionIndex].Voters.Add(userId);
             poll.Options[optionIndex].Contributions[userId] =
@@ -2451,7 +2650,7 @@ public sealed class ChannelState
         EnsurePollsFresh();
         lock (_lock)
         {
-            var open = _polls.LastOrDefault(p => p.Open);
+            var open = _polls.LastOrDefault(p => p.Open && p.ColonyId == ResolveColony(null));
             return open == null ? null : PollView.From(open, userId);
         }
     }
@@ -2545,13 +2744,13 @@ public sealed class ChannelState
         };
         if (!tie && winner != null && !string.IsNullOrEmpty(winner.ActionHash))
         {
-            Enqueue(new CommandDto { actionHash = winner.ActionHash, amount = 1, boughtBy = "Poll" });
+            Enqueue(new CommandDto { actionHash = winner.ActionHash, amount = 1, boughtBy = "Poll", colonyId = poll.ColonyId });
             result.enqueued = true;
             result.enqueuedCount = 1;
         }
         else if (tie && poll.TieBehavior == "random" && winner != null && !string.IsNullOrEmpty(winner.ActionHash))
         {
-            Enqueue(new CommandDto { actionHash = winner.ActionHash, amount = 1, boughtBy = "Poll" });
+            Enqueue(new CommandDto { actionHash = winner.ActionHash, amount = 1, boughtBy = "Poll", colonyId = poll.ColonyId });
             result.enqueued = true;
             result.enqueuedCount = 1;
         }
@@ -2560,7 +2759,7 @@ public sealed class ChannelState
             foreach (var tied in tiedWinners)
             {
                 if (string.IsNullOrEmpty(tied.ActionHash)) continue;
-                Enqueue(new CommandDto { actionHash = tied.ActionHash, amount = 1, boughtBy = "Poll" });
+                Enqueue(new CommandDto { actionHash = tied.ActionHash, amount = 1, boughtBy = "Poll", colonyId = poll.ColonyId });
                 result.enqueued = true;
                 result.enqueuedCount++;
             }
@@ -2576,8 +2775,9 @@ public sealed class ChannelState
                     foreach (var (userId, amount) in opt.Contributions)
                     {
                         if (amount <= 0) continue;
-                        _balances[userId] = _balances.GetValueOrDefault(userId) + amount;
-                        PersistBalance(userId);
+                        string key = ColonyKey(poll.ColonyId, userId);
+                        _balances[key] = _balances.GetValueOrDefault(key) + amount;
+                        PersistBalance(userId, poll.ColonyId);
                         result.refunded += amount;
                     }
                 }

@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Verse;
@@ -42,10 +43,10 @@ namespace ColonyCast
 
             // Colonist roster sync (main-thread snapshot, background HTTP, apply next tick).
             var registry = ColonistRegistryComponent.Get();
-            if (registry != null && registry.PendingRows != null)
+            if (registry != null && registry.PendingResponse != null)
             {
-                registry.ApplyServerRows(registry.PendingRows);
-                registry.PendingRows = null;
+                registry.ApplySyncResponse(registry.PendingResponse);
+                registry.PendingResponse = null;
             }
             if (registry != null && ColonyCastSettings.initialiseSuccessful &&
                 DateTime.UtcNow - lastColonistSync > colonistSyncInterval)
@@ -54,12 +55,20 @@ namespace ColonyCast
                 var snapshot = registry.CollectEntries();
                 string colonyId = registry.colonyId;
                 string colonyName = Find.World?.info?.name;
+                bool adopt = registry.AdoptPending;
+                var balancesSnapshot = registry.balances
+                    .Select(kv => new BalanceSnapshotEntry { userId = kv.Key, balance = kv.Value })
+                    .ToList();
                 Task.Run(() =>
                 {
                     try
                     {
-                        var rows = ColonyCastAPI.SyncColonists(snapshot, colonyId, colonyName);
-                        if (rows != null) registry.PendingRows = rows;
+                        var resp = ColonyCastAPI.SyncColonists(snapshot, colonyId, colonyName, adopt, balancesSnapshot);
+                        if (resp != null)
+                        {
+                            registry.AdoptPending = false;
+                            registry.PendingResponse = resp;
+                        }
                     }
                     catch (System.Exception e)
                     {
