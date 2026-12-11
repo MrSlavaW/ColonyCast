@@ -12,12 +12,12 @@
   <h1>ColonyCast</h1>
   <div id="status" class="status warn">Waiting for Twitch authorization…</div>
 
-  <div class="card" id="pollCard" style="display:none">
+  <div class="card" id="pollCard" hidden>
     <strong id="pollQuestion">Poll</strong>
     <div id="pollOptions"></div>
     <div class="muted" id="pollMeta"></div>
   </div>
-  <div class="card" id="lastResultCard" style="display:none">
+  <div class="card" id="lastResultCard" hidden>
     <strong>Last result</strong>
     <div id="lastResult"></div>
   </div>
@@ -28,6 +28,8 @@
     <p>
       <input id="storeSearch" type="search" placeholder="Search items…" size="24" />
     </p>
+    <div id="storeChips" class="cc-chips"></div>
+    <label class="affordable-toggle"><input type="checkbox" id="storeAffordable" /> Affordable only</label>
     <div id="storeItems"><span class="muted">Connecting…</span></div>
   </div>
 
@@ -37,149 +39,34 @@
   </div>
 
   <script src="assets/extension.js"></script>
+  <script src="assets/cc-ui.js"></script>
   <script>
     (function () {
-      var pollCard = document.getElementById('pollCard');
-      var pollQuestion = document.getElementById('pollQuestion');
-      var pollOptions = document.getElementById('pollOptions');
-      var pollMeta = document.getElementById('pollMeta');
-      var lastResultCard = document.getElementById('lastResultCard');
-      var lastResult = document.getElementById('lastResult');
-
-      function renderPoll(poll) {
-        if (!poll) { pollCard.style.display = 'none'; return; }
-        pollCard.style.display = '';
-        pollQuestion.textContent = poll.question;
-        pollOptions.innerHTML = '';
-        var total = poll.options.reduce(function (s, o) { return s + o.votes; }, 0);
-        poll.options.forEach(function (opt, i) {
-          var btn = document.createElement('button');
-          btn.type = 'button';
-          var pct = total > 0 ? Math.round(100 * opt.votes / total) : 0;
-          btn.textContent = opt.label + ' — ' + opt.votes + ' (' + pct + '%)';
-          btn.style.margin = '4px 4px 4px 0';
-          btn.addEventListener('click', function () { vote(i); });
-          pollOptions.appendChild(btn);
-        });
-        pollMeta.textContent = total + ' vote(s). Click an option to vote.';
-      }
-
-      function vote(index) {
-        if (!window.ColonyCast || !window.ColonyCast.state.ready) return;
-        window.ColonyCast.authFetch('/twitch/polls/current')
-          .then(function (r) { return r.json(); })
-          .then(function (data) {
-            if (!data.poll) return;
-            return window.ColonyCast.authFetch('/twitch/polls/' + data.poll.id + '/vote', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ optionIndex: index })
-            }).then(function (r) { return r.json(); });
-          })
-          .then(function (data) { if (data && data.poll) renderPoll(data.poll); })
-          .catch(function (err) { console.log('[ColonyCast] vote failed', err); });
-      }
-
-      function loadPoll() {
-        if (!window.ColonyCast || !window.ColonyCast.state.ready) return;
-        window.ColonyCast.authFetch('/twitch/polls/current')
-          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
-          .then(function (data) {
-            renderPoll(data.poll);
-            if (data.lastResult) {
-              lastResultCard.style.display = '';
-              lastResult.textContent = data.lastResult.question + ' → ' + data.lastResult.winnerLabel +
-                ' (' + data.lastResult.winnerVotes + '/' + data.lastResult.totalVotes + ' votes)';
-            }
-          })
-          .catch(function (err) { console.log('[ColonyCast] poll load failed', err); });
-      }
-
       var balanceEl = document.getElementById('balance');
-      var storeItemsEl = document.getElementById('storeItems');
-      var searchEl = document.getElementById('storeSearch');
-      var currentBalance = 0;
-      var currentItems = [];
 
-      function silverIconEl() {
-        var img = document.createElement('img');
-        img.src = 'assets/silver.svg';
-        img.className = 'silver-icon';
-        img.alt = 'silver';
-        return img;
-      }
+      var polls = ColonyCastUI.createPolls({
+        containerEl: document.getElementById('pollCard'),
+        emptyEl: null,
+        questionEl: document.getElementById('pollQuestion'),
+        optionsEl: document.getElementById('pollOptions'),
+        metaEl: document.getElementById('pollMeta'),
+        lastResultEl: document.getElementById('lastResultCard')
+      });
 
-      function renderStore() {
-        balanceEl.innerHTML = '';
-        balanceEl.appendChild(silverIconEl());
-        balanceEl.appendChild(document.createTextNode(String(currentBalance)));
-        storeItemsEl.innerHTML = '';
-        if (currentItems.length === 0) {
-          storeItemsEl.innerHTML = '<span class="muted">No items. Is the mod connected?</span>';
-          return;
-        }
-        currentItems.forEach(function (item) {
-          var row = document.createElement('div');
-          row.style.margin = '6px 0';
-          var label = document.createElement('span');
-          label.appendChild(document.createTextNode((item.category ? item.category + ': ' : '') + item.name + ' — '));
-          label.appendChild(silverIconEl());
-          label.appendChild(document.createTextNode(' ' + item.costSilverStore + ' '));
-          var btn = document.createElement('button');
-          btn.type = 'button';
-          btn.textContent = 'Buy';
-          btn.disabled = currentBalance < item.costSilverStore;
-          btn.addEventListener('click', function () { buy(item.actionHash); });
-          row.appendChild(label);
-          row.appendChild(btn);
-          storeItemsEl.appendChild(row);
-        });
-      }
-
-      function loadStore() {
-        if (!window.ColonyCast || !window.ColonyCast.state.ready) return;
-        var q = encodeURIComponent(searchEl.value || '');
-        window.ColonyCast.authFetch('/twitch/store?q=' + q + '&limit=30')
-          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
-          .then(function (data) {
-            currentBalance = data.balance;
-            currentItems = data.items;
-            renderStore();
-          })
-          .catch(function (err) { console.log('[ColonyCast] store load failed', err); });
-      }
-
-      function buy(actionHash) {
-        window.ColonyCast.authFetch('/twitch/store/buy', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ actionHash: actionHash, amount: 1 })
-        }).then(function (r) {
-          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
-        }).then(function (res) {
-          if (res.ok) {
-            currentBalance = res.data.balance;
-            renderStore();
-          } else {
-            console.log('[ColonyCast] buy failed', res.status, res.data);
-            loadStore();
-          }
-        }).catch(function (err) { console.log('[ColonyCast] buy failed', err); });
-      }
-
-      var searchTimer = null;
-      searchEl.addEventListener('input', function () {
-        clearTimeout(searchTimer);
-        searchTimer = setTimeout(loadStore, 300);
+      var store = ColonyCastUI.createStore({
+        groupsEl: document.getElementById('storeItems'),
+        filterEl: document.getElementById('storeSearch'),
+        chipsEl: document.getElementById('storeChips'),
+        affordableEl: document.getElementById('storeAffordable'),
+        mode: 'list',
+        onBalance: function (n) { ColonyCastUI.setBalanceText(balanceEl, n); }
       });
 
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
-          loadPoll();
-          loadStore();
-          setInterval(loadPoll, 5000);
-          setInterval(loadStore, 15000);
+          polls.start(5000);
+          store.start(15000);
         }
       }, 300);
       setTimeout(function () { clearInterval(check); }, 15000);
