@@ -77,7 +77,13 @@ window.ColonyCastUI = (function () {
     function renderLastResult(res) {
       if (!opts.lastResultEl || !res) return;
       opts.lastResultEl.hidden = false;
-      opts.lastResultEl.textContent = 'Last result: ' + res.question + ' → ' + res.winnerLabel +
+      var outcome;
+      if (res.cancelled) outcome = 'cancelled by moderator';
+      else if (res.tie) outcome = 'tie — no winner';
+      else if (res.quorumMet === false) outcome = 'not enough votes';
+      else if (res.totalVotes === 0) outcome = 'no votes';
+      else outcome = res.winnerLabel;
+      opts.lastResultEl.textContent = 'Last result: ' + res.question + ' → ' + outcome +
         ' (' + res.winnerVotes + '/' + res.totalVotes + ' votes)';
     }
 

@@ -220,7 +220,9 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
     var body = await req.ReadFromJsonAsync<CreatePollRequest>();
     if (body == null || string.IsNullOrWhiteSpace(body.question) || body.options == null || body.options.Count < 2)
         return Results.BadRequest(new { error = "question and at least 2 options required" });
-    var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options);
+    int durationSeconds = Math.Clamp(body.durationSeconds ?? 60, 0, 600);
+    int minVotes = Math.Clamp(body.minVotes ?? 0, 0, 100000);
+    var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options, durationSeconds, minVotes);
     pubsub.Publish(u.ChannelId, new { type = "poll", poll = PollView.From(poll) });
     return Results.Ok(new { poll = PollView.From(poll) });
 });
@@ -247,6 +249,18 @@ app.MapPost("/twitch/polls/{id:guid}/close", (Guid id, HttpRequest req) =>
     var poll = ch.FindPoll(id);
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
     var result = ch.ClosePoll(poll);
+    pubsub.Publish(u.ChannelId, new { type = "poll_closed", result });
+    return Results.Ok(new { result });
+});
+
+app.MapPost("/twitch/polls/{id:guid}/cancel", (Guid id, HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Forbid();
+    var ch = store.Channel(u.ChannelId);
+    var poll = ch.FindPoll(id);
+    if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
+    var result = ch.CancelPoll(poll);
     pubsub.Publish(u.ChannelId, new { type = "poll_closed", result });
     return Results.Ok(new { result });
 });
@@ -530,6 +544,9 @@ public sealed class CommandOptionDto
     public int localCooldownMs { get; set; }
     public int globalCooldownMs { get; set; }
     public int costSilverStore { get; set; }
+    // Nullable: mod does not send these yet; null = keep existing/server-derived value.
+    public bool? storeEnabled { get; set; }
+    public bool? pollEnabled { get; set; }
 }
 
 public sealed class CommandOptionListBody { public List<CommandOptionDto>? commandOptions { get; set; } }
@@ -551,6 +568,8 @@ public sealed class CreatePollRequest
 {
     public string? question { get; set; }
     public List<PollOptionRequest>? options { get; set; }
+    public int? durationSeconds { get; set; } // null = default 60; 0 = manual close only
+    public int? minVotes { get; set; }         // null = 0 (no quorum)
 }
 
 public sealed class VoteRequest { public int optionIndex { get; set; } }
@@ -582,6 +601,9 @@ public sealed class Poll
     public string Question { get; set; } = "";
     public List<PollOption> Options { get; } = new();
     public bool Open { get; set; } = true;
+    public bool Cancelled { get; set; }
+    public DateTime? EndsAtUtc { get; set; }
+    public int MinVotes { get; set; }
 
     public void Vote(string voterId, int optionIndex)
     {
@@ -595,15 +617,29 @@ public sealed class PollView
     public Guid id { get; set; }
     public string? question { get; set; }
     public bool open { get; set; }
+    public string? endsAt { get; set; }
+    public int? timeLeftSeconds { get; set; }
+    public int minVotes { get; set; }
+    public int totalVotes { get; set; }
     public List<PollOptionView> options { get; set; } = new();
 
-    public static PollView From(Poll p) => new()
+    public static PollView From(Poll p)
     {
-        id = p.Id,
-        question = p.Question,
-        open = p.Open,
-        options = p.Options.Select(o => new PollOptionView { label = o.Label, votes = o.Voters.Count }).ToList()
-    };
+        int? left = null;
+        if (p.Open && p.EndsAtUtc != null)
+            left = Math.Max(0, (int)Math.Ceiling((p.EndsAtUtc.Value - DateTime.UtcNow).TotalSeconds));
+        return new PollView
+        {
+            id = p.Id,
+            question = p.Question,
+            open = p.Open,
+            endsAt = p.EndsAtUtc?.ToString("o"),
+            timeLeftSeconds = left,
+            minVotes = p.MinVotes,
+            totalVotes = p.Options.Sum(o => o.Voters.Count),
+            options = p.Options.Select(o => new PollOptionView { label = o.Label, votes = o.Voters.Count }).ToList()
+        };
+    }
 }
 
 public sealed class PollOptionView
@@ -621,6 +657,9 @@ public sealed class PollResultView
     public int winnerVotes { get; set; }
     public int totalVotes { get; set; }
     public bool enqueued { get; set; }
+    public bool tie { get; set; }
+    public bool quorumMet { get; set; } = true;
+    public bool cancelled { get; set; }
 }
 
 public sealed class BuyResult
@@ -736,10 +775,58 @@ public sealed class ServerStore
                 winner_label TEXT, winner_action_hash TEXT,
                 winner_votes INTEGER NOT NULL DEFAULT 0,
                 total_votes INTEGER NOT NULL DEFAULT 0,
-                enqueued INTEGER NOT NULL DEFAULT 0
+                enqueued INTEGER NOT NULL DEFAULT 0,
+                tie INTEGER NOT NULL DEFAULT 0,
+                quorum_met INTEGER NOT NULL DEFAULT 1,
+                cancelled INTEGER NOT NULL DEFAULT 0
             );
             """;
         cmd.ExecuteNonQuery();
+
+        // Migrations for pre-existing databases (idempotent, column-add only).
+        void AddColumnIfMissing(string table, string column, string decl)
+        {
+            using var check = conn.CreateCommand();
+            check.CommandText = $"PRAGMA table_info({table})";
+            using var reader = check.ExecuteReader();
+            bool exists = false;
+            while (reader.Read()) if (reader.GetString(1) == column) exists = true;
+            reader.Close();
+            if (exists) return;
+            using var alter = conn.CreateCommand();
+            alter.CommandText = $"ALTER TABLE {table} ADD COLUMN {column} {decl}";
+            alter.ExecuteNonQuery();
+        }
+
+        bool optionsHadFlags = true;
+        {
+            using var check = conn.CreateCommand();
+            check.CommandText = "PRAGMA table_info(command_options)";
+            using var reader = check.ExecuteReader();
+            optionsHadFlags = false;
+            while (reader.Read()) if (reader.GetString(1) == "store_enabled") optionsHadFlags = true;
+        }
+        AddColumnIfMissing("command_options", "store_enabled", "INTEGER NOT NULL DEFAULT 1");
+        AddColumnIfMissing("command_options", "poll_enabled", "INTEGER NOT NULL DEFAULT 1");
+        if (!optionsHadFlags)
+        {
+            // First migration: poll-only categories start hidden from the store.
+            using var backfill = conn.CreateCommand();
+            backfill.CommandText = """
+                UPDATE command_options SET store_enabled = 0
+                WHERE action_hash IN (
+                    SELECT action_hash FROM valid_commands
+                    WHERE category IN ('Event','Weather','Game Condition','Mental Break','Health effect','Orbital')
+                )
+                """;
+            backfill.ExecuteNonQuery();
+        }
+        AddColumnIfMissing("polls", "ends_at", "TEXT");
+        AddColumnIfMissing("polls", "min_votes", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("polls", "cancelled", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("last_results", "tie", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("last_results", "quorum_met", "INTEGER NOT NULL DEFAULT 1");
+        AddColumnIfMissing("last_results", "cancelled", "INTEGER NOT NULL DEFAULT 0");
     }
 
     public ChannelState Channel(string channelId)
@@ -796,7 +883,16 @@ public sealed class ChannelState
 
     private readonly string _dbPath;
     private string? _worldName;
-    private int _silverAwardPoints = 10;
+    private int _silverAwardPoints = 50; // default for new channels (existing rows keep their stored value)
+
+    // Categories that are poll-only by default (hidden from the store).
+    private static readonly HashSet<string> PollOnlyCategories = new()
+    {
+        "Event", "Weather", "Game Condition", "Mental Break", "Health effect", "Orbital"
+    };
+
+    public static (bool Store, bool Poll) DefaultFlagsForCategory(string? category)
+        => (category != null && PollOnlyCategories.Contains(category)) ? (false, true) : (true, true);
     private bool _loading;
 
     public ChannelState(string dbPath, string channelId)
@@ -896,7 +992,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store FROM command_options WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store, store_enabled, poll_enabled FROM command_options WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -906,18 +1002,23 @@ public sealed class ChannelState
                     actionHash = r.GetString(0),
                     localCooldownMs = r.GetInt32(1),
                     globalCooldownMs = r.GetInt32(2),
-                    costSilverStore = r.GetInt32(3)
+                    costSilverStore = r.GetInt32(3),
+                    storeEnabled = r.GetInt32(4) != 0,
+                    pollEnabled = r.GetInt32(5) != 0
                 };
             }
         }
         foreach (var (hash, dto) in ch._valid)
         {
+            var (defStore, defPoll) = DefaultFlagsForCategory(dto.category);
             ch._options.TryAdd(hash, new CommandOptionDto
             {
                 actionHash = hash,
                 localCooldownMs = dto.localCooldownMs,
                 globalCooldownMs = dto.globalCooldownMs,
-                costSilverStore = dto.costSilverStore
+                costSilverStore = dto.costSilverStore,
+                storeEnabled = defStore,
+                pollEnabled = defPoll
             });
         }
 
@@ -952,7 +1053,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, question, open FROM polls WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT id, question, open, ends_at, min_votes, cancelled FROM polls WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -961,7 +1062,10 @@ public sealed class ChannelState
                 {
                     Id = Guid.TryParse(r.GetString(0), out var pid) ? pid : Guid.NewGuid(),
                     Question = r.IsDBNull(1) ? "" : r.GetString(1),
-                    Open = r.GetInt32(2) != 0
+                    Open = r.GetInt32(2) != 0,
+                    EndsAtUtc = !r.IsDBNull(3) && DateTime.TryParse(r.GetString(3), out var ends) ? ends.ToUniversalTime() : null,
+                    MinVotes = r.GetInt32(4),
+                    Cancelled = r.GetInt32(5) != 0
                 };
                 ch._polls.Add(poll);
             }
@@ -995,7 +1099,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued FROM last_results WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued, tie, quorum_met, cancelled FROM last_results WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -1009,7 +1113,10 @@ public sealed class ChannelState
                     winnerActionHash = r.IsDBNull(3) ? null : r.GetString(3),
                     winnerVotes = r.GetInt32(4),
                     totalVotes = r.GetInt32(5),
-                    enqueued = r.GetInt32(6) != 0
+                    enqueued = r.GetInt32(6) != 0,
+                    tie = r.GetInt32(7) != 0,
+                    quorumMet = r.GetInt32(8) != 0,
+                    cancelled = r.GetInt32(9) != 0
                 };
                 _ = last;
             }
@@ -1030,12 +1137,15 @@ public sealed class ChannelState
             {
                 if (string.IsNullOrEmpty(c.actionHash)) continue;
                 _valid[c.actionHash!] = c;
+                var (defStore, defPoll) = DefaultFlagsForCategory(c.category);
                 _options.TryAdd(c.actionHash!, new CommandOptionDto
                 {
                     actionHash = c.actionHash,
                     localCooldownMs = c.localCooldownMs,
                     globalCooldownMs = c.globalCooldownMs,
-                    costSilverStore = c.costSilverStore
+                    costSilverStore = c.costSilverStore,
+                    storeEnabled = defStore,
+                    pollEnabled = defPoll
                 });
             }
             PersistRegister(commands);
@@ -1073,20 +1183,35 @@ public sealed class ChannelState
             cmd.Parameters.AddWithValue("$sku", (object?)c.bitStoreSKU ?? DBNull.Value);
             cmd.ExecuteNonQuery();
 
+            var (defStore, defPoll) = DefaultFlagsForCategory(c.category);
             using var ocmd = conn.CreateCommand();
             ocmd.Transaction = tx;
             ocmd.CommandText = """
-                INSERT OR IGNORE INTO command_options (channel_id, action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store)
-                VALUES ($cid, $hash, $local, $global, $cost)
+                INSERT OR IGNORE INTO command_options (channel_id, action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store, store_enabled, poll_enabled)
+                VALUES ($cid, $hash, $local, $global, $cost, $store, $poll)
                 """;
             ocmd.Parameters.AddWithValue("$cid", ChannelId);
             ocmd.Parameters.AddWithValue("$hash", c.actionHash);
             ocmd.Parameters.AddWithValue("$local", c.localCooldownMs);
             ocmd.Parameters.AddWithValue("$global", c.globalCooldownMs);
             ocmd.Parameters.AddWithValue("$cost", c.costSilverStore);
+            ocmd.Parameters.AddWithValue("$store", defStore ? 1 : 0);
+            ocmd.Parameters.AddWithValue("$poll", defPoll ? 1 : 0);
             ocmd.ExecuteNonQuery();
         }
         tx.Commit();
+    }
+
+    private bool EffectiveStoreEnabled(ValidCommandDto c)
+    {
+        if (_options.TryGetValue(c.actionHash ?? "", out var o) && o.storeEnabled != null) return o.storeEnabled.Value;
+        return DefaultFlagsForCategory(c.category).Store;
+    }
+
+    private bool EffectivePollEnabled(ValidCommandDto c)
+    {
+        if (_options.TryGetValue(c.actionHash ?? "", out var o) && o.pollEnabled != null) return o.pollEnabled.Value;
+        return DefaultFlagsForCategory(c.category).Poll;
     }
 
     public List<object> Catalogue()
@@ -1094,6 +1219,7 @@ public sealed class ChannelState
         lock (_lock)
         {
             return _valid.Values
+                .Where(c => EffectivePollEnabled(c))
                 .OrderBy(c => c.category).ThenBy(c => c.name)
                 .Select(c => (object)new { actionHash = c.actionHash, name = c.name, category = c.category, description = c.description })
                 .ToList();
@@ -1107,7 +1233,16 @@ public sealed class ChannelState
         lock (_lock)
         {
             foreach (var o in options)
-                if (!string.IsNullOrEmpty(o.actionHash)) _options[o.actionHash!] = o;
+            {
+                if (string.IsNullOrEmpty(o.actionHash)) continue;
+                // Mod does not send flags yet: null means keep existing/server-derived value.
+                if (_options.TryGetValue(o.actionHash!, out var existing))
+                {
+                    o.storeEnabled ??= existing.storeEnabled;
+                    o.pollEnabled ??= existing.pollEnabled;
+                }
+                _options[o.actionHash!] = o;
+            }
             using var conn = OpenDb(_dbPath);
             using var tx = conn.BeginTransaction();
             foreach (var o in options)
@@ -1116,18 +1251,22 @@ public sealed class ChannelState
                 using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = """
-                    INSERT INTO command_options (channel_id, action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store)
-                    VALUES ($cid, $hash, $local, $global, $cost)
+                    INSERT INTO command_options (channel_id, action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store, store_enabled, poll_enabled)
+                    VALUES ($cid, $hash, $local, $global, $cost, $store, $poll)
                     ON CONFLICT(channel_id, action_hash) DO UPDATE SET
                         local_cooldown_ms=excluded.local_cooldown_ms,
                         global_cooldown_ms=excluded.global_cooldown_ms,
-                        cost_silver_store=excluded.cost_silver_store
+                        cost_silver_store=excluded.cost_silver_store,
+                        store_enabled=excluded.store_enabled,
+                        poll_enabled=excluded.poll_enabled
                     """;
                 cmd.Parameters.AddWithValue("$cid", ChannelId);
                 cmd.Parameters.AddWithValue("$hash", o.actionHash);
                 cmd.Parameters.AddWithValue("$local", o.localCooldownMs);
                 cmd.Parameters.AddWithValue("$global", o.globalCooldownMs);
                 cmd.Parameters.AddWithValue("$cost", o.costSilverStore);
+                cmd.Parameters.AddWithValue("$store", o.storeEnabled != false ? 1 : 0);
+                cmd.Parameters.AddWithValue("$poll", o.pollEnabled != false ? 1 : 0);
                 cmd.ExecuteNonQuery();
             }
             tx.Commit();
@@ -1235,7 +1374,7 @@ public sealed class ChannelState
     {
         lock (_lock)
         {
-            IEnumerable<ValidCommandDto> items = _valid.Values;
+            IEnumerable<ValidCommandDto> items = _valid.Values.Where(c => EffectiveStoreEnabled(c));
             if (!string.IsNullOrEmpty(query))
             {
                 items = items.Where(c =>
@@ -1262,6 +1401,8 @@ public sealed class ChannelState
         {
             if (!_options.TryGetValue(actionHash, out var opt) || !_valid.ContainsKey(actionHash))
                 return BuyResult.Fail("unknown_item", "Item is not in the catalogue registered by the mod.");
+            if (opt.storeEnabled == false)
+                return BuyResult.Fail("disabled", "This item is not available in the store.");
 
             long balance = AccrueAndBalance(userId);
             long cost = (long)opt.costSilverStore * amount;
@@ -1291,9 +1432,15 @@ public sealed class ChannelState
         }
     }
 
-    public Poll CreatePoll(string question, List<PollOptionRequest> options)
+    public Poll CreatePoll(string question, List<PollOptionRequest> options, int durationSeconds = 60, int minVotes = 0)
     {
-        var poll = new Poll { Question = question };
+        EnsurePollsFresh();
+        var poll = new Poll
+        {
+            Question = question,
+            MinVotes = minVotes,
+            EndsAtUtc = durationSeconds > 0 ? DateTime.UtcNow.AddSeconds(durationSeconds) : null
+        };
         foreach (var o in options)
         {
             poll.Options.Add(new PollOption
@@ -1319,10 +1466,12 @@ public sealed class ChannelState
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = tx;
-                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open) VALUES ($id, $cid, $q, 1)";
+                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open, ends_at, min_votes, cancelled) VALUES ($id, $cid, $q, 1, $ends, $minv, 0)";
                 cmd.Parameters.AddWithValue("$id", poll.Id.ToString());
                 cmd.Parameters.AddWithValue("$cid", ChannelId);
                 cmd.Parameters.AddWithValue("$q", poll.Question);
+                cmd.Parameters.AddWithValue("$ends", (object?)poll.EndsAtUtc?.ToString("o") ?? DBNull.Value);
+                cmd.Parameters.AddWithValue("$minv", poll.MinVotes);
                 cmd.ExecuteNonQuery();
             }
             for (int i = 0; i < poll.Options.Count; i++)
@@ -1341,7 +1490,11 @@ public sealed class ChannelState
         return poll;
     }
 
-    public Poll? FindPoll(Guid id) { lock (_lock) return _polls.FirstOrDefault(p => p.Id == id); }
+    public Poll? FindPoll(Guid id)
+    {
+        EnsurePollsFresh();
+        lock (_lock) return _polls.FirstOrDefault(p => p.Id == id);
+    }
 
     public void PersistVote(Poll poll, string userId, int optionIndex)
     {
@@ -1369,6 +1522,7 @@ public sealed class ChannelState
     }
     public PollView? CurrentPoll()
     {
+        EnsurePollsFresh();
         lock (_lock)
         {
             var open = _polls.LastOrDefault(p => p.Open);
@@ -1376,15 +1530,39 @@ public sealed class ChannelState
         }
     }
 
-    public PollResultView ClosePoll(Poll poll)
+    public void EnsurePollsFresh()
+    {
+        List<Poll> expired;
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow;
+            expired = _polls.Where(p => p.Open && p.EndsAtUtc != null && p.EndsAtUtc.Value <= now).ToList();
+        }
+        foreach (var p in expired) FinishPoll(p, cancelled: false);
+    }
+
+    public PollResultView ClosePoll(Poll poll) => FinishPoll(poll, cancelled: false);
+
+    public PollResultView CancelPoll(Poll poll) => FinishPoll(poll, cancelled: true);
+
+    private PollResultView FinishPoll(Poll poll, bool cancelled)
     {
         PollOption? winner = null;
         int total = 0;
+        bool tie = false;
+        bool quorumMet;
         lock (_lock)
         {
             poll.Open = false;
+            poll.Cancelled = cancelled;
             total = poll.Options.Sum(o => o.Voters.Count);
-            winner = poll.Options.OrderByDescending(o => o.Voters.Count).FirstOrDefault();
+            quorumMet = total >= poll.MinVotes;
+            var ranked = poll.Options.OrderByDescending(o => o.Voters.Count).ToList();
+            if (!cancelled && quorumMet && ranked.Count > 0 && ranked[0].Voters.Count > 0)
+            {
+                tie = ranked.Count > 1 && ranked[1].Voters.Count == ranked[0].Voters.Count;
+                if (!tie) winner = ranked[0];
+            }
         }
         var result = new PollResultView
         {
@@ -1394,7 +1572,10 @@ public sealed class ChannelState
             winnerActionHash = winner?.ActionHash,
             winnerVotes = winner?.Voters.Count ?? 0,
             totalVotes = total,
-            enqueued = false
+            enqueued = false,
+            tie = tie,
+            quorumMet = quorumMet,
+            cancelled = cancelled
         };
         if (winner != null && !string.IsNullOrEmpty(winner.ActionHash))
         {
@@ -1408,20 +1589,22 @@ public sealed class ChannelState
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = tx;
-                cmd.CommandText = "UPDATE polls SET open = 0 WHERE id = $pid";
+                cmd.CommandText = "UPDATE polls SET open = 0, cancelled = $can WHERE id = $pid";
                 cmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+                cmd.Parameters.AddWithValue("$can", cancelled ? 1 : 0);
                 cmd.ExecuteNonQuery();
             }
             using var rcmd = conn.CreateCommand();
             rcmd.Transaction = tx;
             rcmd.CommandText = """
-                INSERT INTO last_results (channel_id, poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued)
-                VALUES ($cid, $pid, $q, $label, $hash, $wv, $tv, $enq)
+                INSERT INTO last_results (channel_id, poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued, tie, quorum_met, cancelled)
+                VALUES ($cid, $pid, $q, $label, $hash, $wv, $tv, $enq, $tie, $quorum, $can)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     poll_id=excluded.poll_id, question=excluded.question,
                     winner_label=excluded.winner_label, winner_action_hash=excluded.winner_action_hash,
                     winner_votes=excluded.winner_votes, total_votes=excluded.total_votes,
-                    enqueued=excluded.enqueued
+                    enqueued=excluded.enqueued, tie=excluded.tie,
+                    quorum_met=excluded.quorum_met, cancelled=excluded.cancelled
                 """;
             rcmd.Parameters.AddWithValue("$cid", ChannelId);
             rcmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
@@ -1431,6 +1614,9 @@ public sealed class ChannelState
             rcmd.Parameters.AddWithValue("$wv", result.winnerVotes);
             rcmd.Parameters.AddWithValue("$tv", result.totalVotes);
             rcmd.Parameters.AddWithValue("$enq", result.enqueued ? 1 : 0);
+            rcmd.Parameters.AddWithValue("$tie", result.tie ? 1 : 0);
+            rcmd.Parameters.AddWithValue("$quorum", result.quorumMet ? 1 : 0);
+            rcmd.Parameters.AddWithValue("$can", result.cancelled ? 1 : 0);
             rcmd.ExecuteNonQuery();
             tx.Commit();
         }
