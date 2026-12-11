@@ -54,6 +54,23 @@
   tabVotes.addEventListener('click', function () { showTab('votes'); });
   tabStore.addEventListener('click', function () { showTab('store'); });
 
+  function silverIconEl() {
+    var img = document.createElement('img');
+    img.src = 'assets/silver.svg';
+    img.className = 'silver-icon';
+    img.alt = 'silver';
+    return img;
+  }
+
+  function setBalanceDisplay(n) {
+    [headerBalance, balanceEl].forEach(function (el) {
+      if (!el) return;
+      el.innerHTML = '';
+      el.appendChild(silverIconEl());
+      el.appendChild(document.createTextNode(String(n)));
+    });
+  }
+
   function ready() { return window.ColonyCast && window.ColonyCast.state.ready; }
   function authFetch(path, options) { return window.ColonyCast.authFetch(path, options); }
 
@@ -126,8 +143,7 @@
       .then(function (data) {
         if (!data) return;
         balance = data.balance;
-        balanceEl.textContent = balance + ' silver';
-        headerBalance.textContent = balance + ' silver';
+        setBalanceDisplay(balance);
         renderGroups();
       })
       .catch(function () { /* keep last known balance */ });
@@ -140,8 +156,7 @@
       .then(function (data) {
         balance = data.balance;
         allItems = data.items;
-        balanceEl.textContent = balance + ' silver';
-        headerBalance.textContent = balance + ' silver';
+        setBalanceDisplay(balance);
         renderGroups();
       })
       .catch(function (err) {
@@ -203,7 +218,8 @@
     qty.min = '1';
     qty.max = '10';
     qty.value = '1';
-    costRow.textContent = item.costSilverStore + '  x ';
+    costRow.appendChild(silverIconEl());
+    costRow.appendChild(document.createTextNode(' ' + item.costSilverStore + '  x '));
     costRow.appendChild(qty);
     card.appendChild(costRow);
 
@@ -216,7 +232,13 @@
       var total = item.costSilverStore * amount;
       var until = cooldownUntil[item.actionHash] || 0;
       var cooling = Date.now() < until;
-      btn.textContent = cooling ? 'Cooldown…' : total + ' silver';
+      btn.innerHTML = '';
+      if (cooling) {
+        btn.textContent = 'Cooldown…';
+      } else {
+        btn.appendChild(silverIconEl());
+        btn.appendChild(document.createTextNode(String(total)));
+      }
       btn.disabled = cooling || balance < total;
     }
     qty.addEventListener('input', refreshBtn);
@@ -240,8 +262,7 @@
     }).then(function (res) {
       if (res.ok) {
         balance = res.data.balance;
-        balanceEl.textContent = balance + ' silver';
-        headerBalance.textContent = balance + ' silver';
+        setBalanceDisplay(balance);
         storeMsg.textContent = 'Bought ' + item.name + ' x' + amount + '.';
         loadStore();
       } else if (res.status === 429) {

@@ -1,11 +1,39 @@
-body { font-family: sans-serif; background: #18181b; color: #efeff1; margin: 12px; }
-h1 { font-size: 18px; margin: 0 0 8px; }
-.status { padding: 8px 10px; border-radius: 6px; margin-bottom: 10px; font-size: 13px; }
-.status.ok { background: #123d1e; }
-.status.warn { background: #3d2c12; }
-pre { background: #0e0e10; padding: 8px; border-radius: 6px; overflow: auto; font-size: 11px; }
-button { background: #9147ff; color: #fff; border: 0; padding: 8px 12px; border-radius: 6px; cursor: pointer; }
-button:disabled { background: #3f3f46; cursor: default; }
-.card { border: 1px solid #2f2f35; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
-.muted { color: #adadb8; font-size: 12px; }
-input, select { background: #0e0e10; color: #efeff1; border: 1px solid #2f2f35; border-radius: 6px; padding: 6px; }
+/* ColonyCast panel / config / live pages — shared design tokens in design.css */
+body {
+  font-family: var(--cc-font); background: var(--cc-bg); color: var(--cc-text); margin: 14px;
+}
+h1 { font-size: 19px; margin: 0 0 10px; letter-spacing: .2px; }
+strong { color: var(--cc-text); }
+
+.status { padding: 9px 11px; border-radius: var(--cc-radius-sm); margin-bottom: 12px; font-size: 13px; }
+.status.ok { background: var(--cc-ok-bg); }
+.status.warn { background: var(--cc-warn-bg); }
+
+pre {
+  background: var(--cc-bg); border: 1px solid var(--cc-border-soft);
+  padding: 10px; border-radius: var(--cc-radius-sm); overflow: auto; font-size: 11px;
+}
+
+button {
+  background: linear-gradient(180deg, var(--cc-accent-hover), var(--cc-accent));
+  color: #fff; border: 0; padding: 8px 14px; border-radius: 999px;
+  cursor: pointer; font-family: var(--cc-font); font-weight: 600; font-size: 13px;
+  transition: filter .12s ease;
+}
+button:hover:not(:disabled) { filter: brightness(1.12); }
+button:disabled { background: #2c3a4f; color: var(--cc-muted); cursor: default; }
+
+input, select {
+  background: var(--cc-bg); color: var(--cc-text);
+  border: 1px solid var(--cc-border); border-radius: var(--cc-radius-sm);
+  padding: 7px 9px; font-family: var(--cc-font); font-size: 13px;
+}
+input:focus, select:focus { outline: 2px solid var(--cc-accent-dim); border-color: var(--cc-accent); }
+
+.card {
+  background: var(--cc-panel); border: 1px solid var(--cc-border-soft);
+  border-radius: var(--cc-radius); padding: 12px 14px; margin-bottom: 12px;
+  box-shadow: 0 2px 10px rgba(0,0,0,.25);
+}
+.muted { color: var(--cc-muted); font-size: 12px; }
+.balance-num { color: var(--cc-gold); font-weight: 700; }

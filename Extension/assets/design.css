@@ -1,0 +1,34 @@
+/* ColonyCast design tokens — shared by panel, overlay, config and live views.
+   Identity: deep-space navy colony terminal, Twitch-violet primary action,
+   warm silver-gold for the loyalty currency. */
+:root {
+  color-scheme: dark;
+  --cc-bg: #0b1220;
+  --cc-panel: #121c2c;
+  --cc-panel-2: #182638;
+  --cc-panel-3: #1f3049;
+  --cc-border: #2a3b52;
+  --cc-border-soft: rgba(255, 255, 255, .08);
+  --cc-text: #eef1f6;
+  --cc-muted: #9aa7ba;
+  --cc-accent: #9147ff;
+  --cc-accent-hover: #a970ff;
+  --cc-accent-dim: #3a2a5e;
+  --cc-silver: #d7dde8;
+  --cc-gold: #e6c87a;
+  --cc-ok-bg: #123d2a;
+  --cc-warn-bg: #3d2c12;
+  --cc-radius: 10px;
+  --cc-radius-sm: 6px;
+  --cc-shadow: 0 12px 40px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
+  --cc-font: "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+
+.silver-icon {
+  width: 15px; height: 15px; vertical-align: -2px; margin-right: 3px;
+}
+
+.cc-scroll { scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
+.cc-scroll::-webkit-scrollbar { width: 8px; }
+.cc-scroll::-webkit-scrollbar-thumb { background: #3a4a63; border-radius: 4px; }
+.cc-scroll::-webkit-scrollbar-track { background: transparent; }

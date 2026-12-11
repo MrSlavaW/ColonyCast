@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ColonyCast</title>
+  <link rel="stylesheet" href="assets/design.css" />
   <link rel="stylesheet" href="assets/style.css" />
   <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
 </head>
@@ -23,7 +24,7 @@
 
   <div class="card">
     <strong>Loyalty store</strong>
-    <div>Balance: <strong id="balance">—</strong> silver</div>
+    <div>Balance: <strong id="balance" class="balance-num"></strong></div>
     <p>
       <input id="storeSearch" type="search" placeholder="Search items…" size="24" />
     </p>
@@ -100,8 +101,18 @@
       var currentBalance = 0;
       var currentItems = [];
 
+      function silverIconEl() {
+        var img = document.createElement('img');
+        img.src = 'assets/silver.svg';
+        img.className = 'silver-icon';
+        img.alt = 'silver';
+        return img;
+      }
+
       function renderStore() {
-        balanceEl.textContent = currentBalance;
+        balanceEl.innerHTML = '';
+        balanceEl.appendChild(silverIconEl());
+        balanceEl.appendChild(document.createTextNode(String(currentBalance)));
         storeItemsEl.innerHTML = '';
         if (currentItems.length === 0) {
           storeItemsEl.innerHTML = '<span class="muted">No items. Is the mod connected?</span>';
@@ -111,7 +122,9 @@
           var row = document.createElement('div');
           row.style.margin = '6px 0';
           var label = document.createElement('span');
-          label.textContent = (item.category ? item.category + ': ' : '') + item.name + ' — ' + item.costSilverStore + ' silver ';
+          label.appendChild(document.createTextNode((item.category ? item.category + ': ' : '') + item.name + ' — '));
+          label.appendChild(silverIconEl());
+          label.appendChild(document.createTextNode(' ' + item.costSilverStore + ' '));
           var btn = document.createElement('button');
           btn.type = 'button';
           btn.textContent = 'Buy';
