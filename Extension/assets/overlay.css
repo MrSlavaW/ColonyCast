@@ -74,6 +74,10 @@ button { font-family: var(--cc-font); }
 .pairing-head { display: flex; align-items: center; justify-content: space-between; }
 .pairing-head strong { margin-bottom: 0; }
 .pairing-toggle { padding: 5px 12px; font-size: 12px; }
+#adminPairContent:not([hidden]) { display: flex; flex-direction: column; gap: 9px; margin-top: 10px; }
+#adminPairContent .muted { margin: 0; line-height: 1.45; }
+#adminPairSecret { margin: 0; font-size: 15px; letter-spacing: 2px; color: var(--cc-muted); }
+#adminPairContent code { color: var(--cc-gold); font-size: 12px; }
 
 .admin-label { display: block; font-size: 12px; color: var(--cc-muted); margin-bottom: 8px; }
 .admin-label input { width: 100%; box-sizing: border-box; margin-top: 4px; }
