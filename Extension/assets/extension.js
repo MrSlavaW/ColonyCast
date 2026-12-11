@@ -39,18 +39,27 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
       });
   }
 
+  console.log('[ColonyCast] panel script loaded. Twitch helper present:', typeof Twitch !== 'undefined' && !!Twitch.ext);
+
   if (typeof Twitch === 'undefined' || !Twitch.ext) {
     setStatus('Open this page from the Twitch channel (Extension Helper not found).', false);
     return;
   }
 
   Twitch.ext.onAuthorize(function (auth) {
+    console.log('[ColonyCast] onAuthorize fired, channelId:', auth.channelId);
     state.token = auth.token;
     state.channelId = auth.channelId;
     state.ready = true;
     if (el('channel')) el('channel').textContent = auth.channelId;
     refreshWhoAmI();
   });
+
+  setTimeout(function () {
+    if (!state.ready) {
+      setStatus('Twitch authorization timed out: Extension Helper never called onAuthorize. Open DevTools Console on this page for details.', false);
+    }
+  }, 6000);
 
   Twitch.ext.onContext(function (context) {
     if (context.channelId && el('channel')) el('channel').textContent = context.channelId;
