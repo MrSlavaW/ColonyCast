@@ -13,6 +13,17 @@ window.ColonyCastUI = (function () {
     return name.charAt(0).toUpperCase() + name.slice(1);
   }
 
+  var FAVOURITES_KEY = 'cc-favourites';
+  var FAVOURITES_FILTER = '__favourites__';
+  function loadFavouriteHashes() {
+    try {
+      var arr = JSON.parse(localStorage.getItem(FAVOURITES_KEY) || '[]');
+      var set = new Set();
+      arr.forEach(function (f) { if (f && f.hash) set.add(f.hash); });
+      return set;
+    } catch (e) { return new Set(); }
+  }
+
   function silverIconEl() {
     var img = document.createElement('img');
     img.src = 'assets/silver.svg';
@@ -209,6 +220,12 @@ window.ColonyCastUI = (function () {
       all.textContent = 'All';
       all.addEventListener('click', function () { activeCategory = null; buildChips(); render(); notifyFilterState(); });
       opts.chipsEl.appendChild(all);
+      var favChip = document.createElement('button');
+      favChip.type = 'button';
+      favChip.className = 'chip' + (activeCategory === FAVOURITES_FILTER ? ' active' : '');
+      favChip.textContent = '★ Favourites';
+      favChip.addEventListener('click', function () { activeCategory = FAVOURITES_FILTER; buildChips(); render(); notifyFilterState(); });
+      opts.chipsEl.appendChild(favChip);
       sortCategories(cats).forEach(function (cat) {
         var chip = document.createElement('button');
         chip.type = 'button';
@@ -222,8 +239,10 @@ window.ColonyCastUI = (function () {
     function visibleItems() {
       var q = opts.filterEl ? (opts.filterEl.value || '').trim().toLowerCase() : '';
       var affordableOnly = opts.affordableEl && opts.affordableEl.checked;
+      var favSet = activeCategory === FAVOURITES_FILTER ? loadFavouriteHashes() : null;
       return allItems.filter(function (i) {
-        if (activeCategory && (i.category || 'Other') !== activeCategory) return false;
+        if (favSet && !favSet.has(i.actionHash)) return false;
+        if (activeCategory && activeCategory !== FAVOURITES_FILTER && (i.category || 'Other') !== activeCategory) return false;
         if (affordableOnly && balance < i.costSilverStore) return false;
         if (!q) return true;
         return (i.name || '').toLowerCase().indexOf(q) >= 0 || (i.category || '').toLowerCase().indexOf(q) >= 0;
@@ -479,28 +498,31 @@ window.ColonyCastUI = (function () {
     function renderResults(container, query, row) {
       container.innerHTML = '';
       matchesFor(query).forEach(function (cmd) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'opt-result';
+        var wrap = document.createElement('div');
+        wrap.className = 'opt-result';
+        var main = document.createElement('button');
+        main.type = 'button';
+        main.className = 'opt-main';
         var label = document.createElement('span');
         label.textContent = (cmd.category ? cmd.category + ': ' : '') + displayName(cmd.name);
-        btn.appendChild(label);
-        var star = document.createElement('span');
-        star.className = 'fav-star';
-        star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
-        star.title = 'Toggle favourite';
-        star.addEventListener('click', function (ev) {
-          ev.stopPropagation();
-          toggleFav(cmd);
-          star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
-        });
-        btn.appendChild(star);
-        btn.addEventListener('click', function () {
+        main.appendChild(label);
+        main.addEventListener('click', function () {
           row.hash = cmd.actionHash;
           row.label = displayName(cmd.name);
           renderRows();
         });
-        container.appendChild(btn);
+        wrap.appendChild(main);
+        var star = document.createElement('button');
+        star.type = 'button';
+        star.className = 'fav-star-btn';
+        star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+        star.title = 'Toggle favourite';
+        star.addEventListener('click', function () {
+          toggleFav(cmd);
+          star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+        });
+        wrap.appendChild(star);
+        container.appendChild(wrap);
       });
     }
 
@@ -614,14 +636,17 @@ window.ColonyCastUI = (function () {
         pickerChipsEl.appendChild(chip);
       };
       mk('All', null);
+      mk('★ Favourites', FAVOURITES_FILTER);
       sortCategories(cats).forEach(function (cat) { mk(cat, cat); });
     }
 
     function renderPickerList() {
       if (!pickerListEl) return;
       var q = (pickerSearchEl.value || '').trim().toLowerCase();
+      var favSet = pickerCategory === FAVOURITES_FILTER ? loadFavouriteHashes() : null;
       var items = commands.filter(function (c) {
-        if (pickerCategory && (c.category || 'Other') !== pickerCategory) return false;
+        if (favSet && !favSet.has(c.actionHash)) return false;
+        if (pickerCategory && pickerCategory !== FAVOURITES_FILTER && (c.category || 'Other') !== pickerCategory) return false;
         if (!q) return true;
         return (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.category || '').toLowerCase().indexOf(q) >= 0;
       });
@@ -643,36 +668,41 @@ window.ColonyCastUI = (function () {
         head.textContent = cat;
         pickerListEl.appendChild(head);
         byCat[cat].forEach(function (cmd) {
-        var btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'picker-item';
-        var name = document.createElement('span');
-        name.className = 'picker-name';
-        name.textContent = displayName(cmd.name);
-        btn.appendChild(name);
-        if (cmd.costSilverStore > 0) {
-          var cost = document.createElement('span');
-          cost.className = 'picker-cost';
-          cost.appendChild(silverIconEl());
-          cost.appendChild(document.createTextNode(String(cmd.costSilverStore)));
-          btn.appendChild(cost);
-        }
-        var cat = document.createElement('span');
-        cat.className = 'picker-cat';
-        cat.textContent = cmd.category || '';
-        btn.appendChild(cat);
-        var star = document.createElement('span');
-        star.className = 'fav-star';
-        star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
-        star.title = 'Toggle favourite';
-        star.addEventListener('click', function (ev) {
-          ev.stopPropagation();
-          toggleFav(cmd);
+          var wrap = document.createElement('div');
+          wrap.className = 'picker-item';
+          var main = document.createElement('button');
+          main.type = 'button';
+          main.className = 'picker-main';
+          main.addEventListener('click', function () { pickCommand(cmd); });
+          var name = document.createElement('span');
+          name.className = 'picker-name';
+          name.textContent = displayName(cmd.name);
+          main.appendChild(name);
+          if (cmd.costSilverStore > 0) {
+            var cost = document.createElement('span');
+            cost.className = 'picker-cost';
+            cost.appendChild(silverIconEl());
+            cost.appendChild(document.createTextNode(String(cmd.costSilverStore)));
+            main.appendChild(cost);
+          }
+          var cat = document.createElement('span');
+          cat.className = 'picker-cat';
+          cat.textContent = cmd.category || '';
+          main.appendChild(cat);
+          wrap.appendChild(main);
+          var star = document.createElement('button');
+          star.type = 'button';
+          star.className = 'fav-star-btn';
           star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
-        });
-        btn.appendChild(star);
-          btn.addEventListener('click', function () { pickCommand(cmd); });
-          pickerListEl.appendChild(btn);
+          star.title = 'Toggle favourite';
+          star.addEventListener('click', function () {
+            toggleFav(cmd);
+            star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+            // If we are viewing the Favourites filter, an unfavourited row should disappear.
+            if (pickerCategory === FAVOURITES_FILTER) renderPickerList();
+          });
+          wrap.appendChild(star);
+          pickerListEl.appendChild(wrap);
         });
       });
     }

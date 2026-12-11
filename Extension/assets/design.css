@@ -158,6 +158,22 @@
 }
 .picker-cat-head:first-child { margin-top: 2px; }
 .picker-item .picker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-main {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+  background: transparent; border: 0; color: var(--cc-text); padding: 0;
+  cursor: pointer; font-family: var(--cc-font); font-size: 13px; text-align: left;
+}
+.picker-main:hover { filter: none; }
+.opt-main {
+  flex: 1; min-width: 0; background: transparent; border: 0; color: var(--cc-text);
+  padding: 0; cursor: pointer; font-family: var(--cc-font); font-size: 13px; text-align: left;
+}
+.opt-main:hover { filter: none; }
+.fav-star-btn {
+  background: transparent; border: 0; color: var(--cc-gold); font-size: 16px;
+  cursor: pointer; padding: 2px 6px; flex: none; line-height: 1;
+}
+.fav-star-btn:hover { filter: none; }
 .picker-item .picker-cat { color: var(--cc-muted); font-size: 11px; flex: none; }
 .picker-item .picker-cost { color: var(--cc-gold); font-size: 12px; flex: none; }
 
