@@ -87,7 +87,16 @@ namespace ColonyCast
             string masked = string.IsNullOrEmpty(ColonyCastSettings.secret)
                 ? "(не задан)"
                 : new string('•', ColonyCastSettings.secret.Length);
-            Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Secret: " + masked);
+            Widgets.Label(new Rect(0f, y, inRect.width - 120f, 24f), "Secret: " + masked);
+            if (Widgets.ButtonText(new Rect(inRect.width - 110f, y - 2f, 110f, 26f), "Paste"))
+            {
+                string cb = GUIUtility.systemCopyBuffer;
+                if (!string.IsNullOrEmpty(cb))
+                {
+                    ColonyCastSettings.secret = cb.Trim();
+                    Log.Message($"ColonyCast: secret pasted from clipboard ({ColonyCastSettings.secret.Length} chars).");
+                }
+            }
             y += 26f;
 
             Widgets.Label(new Rect(0f, y, inRect.width, 24f),
