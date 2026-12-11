@@ -8,9 +8,9 @@ using Verse;
 namespace ColonyCast
 {
     // Bottom-panel ColonyCast tab.
-    // Sections: Colonists (roster + pawn details) and Connection (status/pairing).
-    // Status follows the agreed scheme: grey = no key, orange = connecting,
-    // red = not connected, green = connected.
+    // Sections: Colonists (portrait grid like the colonist bar + side details)
+    // and Connection (status dot grey=no key / orange=connecting /
+    // red=disconnected / green=connected, server URL, reconnect).
     public class ColonistTabWindow : MainTabWindow
     {
         private enum Section { Colonists, Connection }
@@ -18,6 +18,7 @@ namespace ColonyCast
         private Section section = Section.Colonists;
         private Vector2 scrollPos = Vector2.zero;
         private string selectedThingId;
+        private bool showArchived;
 
         public override Vector2 RequestedTabSize => new Vector2(860f, 580f);
 
@@ -44,7 +45,6 @@ namespace ColonyCast
 
         public override void DoWindowContents(Rect inRect)
         {
-            // Header: title left, connection status (dot + label) right.
             Text.Font = GameFont.Medium;
             Widgets.Label(new Rect(0f, 0f, 320f, 32f), "ColonyCast");
             Text.Font = GameFont.Small;
@@ -54,7 +54,6 @@ namespace ColonyCast
             Widgets.DrawBoxSolid(new Rect(dotX, 10f, 11f, 11f), dotColor);
             Widgets.Label(new Rect(dotX + 17f, 5f, 170f, 24f), statusLabel);
 
-            // Section tabs with an underline on the active one.
             float tabsY = 36f;
             var colonistsRect = new Rect(0f, tabsY, 160f, 28f);
             var connectionRect = new Rect(168f, tabsY, 160f, 28f);
@@ -117,7 +116,6 @@ namespace ColonyCast
             var registry = ColonistRegistryComponent.Get();
             var entries = registry != null ? registry.CollectEntries() : new List<ColonistRosterEntry>();
 
-            // Alive pawn / corpse lookups by ThingID for portraits and selection.
             var pawnById = new Dictionary<string, Pawn>();
             foreach (var p in Find.CurrentMap.mapPawns.AllPawnsSpawned)
             {
@@ -130,81 +128,139 @@ namespace ColonyCast
                     corpsePawnById[corpse.InnerPawn.ThingID] = corpse.InnerPawn;
             }
 
-            bool hasSelection = !string.IsNullOrEmpty(selectedThingId);
-            Rect listRect = hasSelection
-                ? new Rect(0f, 0f, inRect.width * 0.56f, inRect.height)
-                : inRect;
-
-            float rowH = 54f;
-            float viewHeight = entries.Count * rowH + 10f;
-            Rect viewRect = new Rect(0f, 0f, listRect.width - 18f, viewHeight);
-            Widgets.BeginScrollView(listRect, ref scrollPos, viewRect);
-
-            float y = 4f;
-            foreach (var e in entries
-                .OrderBy(x => x.status == "alive" ? 0 : x.status == "dead" ? 1 : 2)
-                .ThenBy(x => x.name ?? x.thingId))
+            var alive = entries.Where(e => e.status == "alive").OrderBy(e => e.name).ToList();
+            var dead = entries.Where(e => e.status == "dead").OrderBy(e => e.name).ToList();
+            var archived = entries.Where(e => e.status == "gone" || e.status == "archived").OrderBy(e => e.name).ToList();
+            // Server-applied archived rows that are bound are also worth showing in the archive.
+            if (registry != null)
             {
-                Rect rowRect = new Rect(6f, y, viewRect.width - 12f, rowH - 6f);
-                if (selectedThingId == e.thingId)
+                foreach (var b in registry.bindings.Values)
                 {
-                    Widgets.DrawBoxSolid(rowRect, new Color(0.16f, 0.22f, 0.34f, 0.85f));
-                }
-
-                // Portrait (alive pawns only).
-                if (pawnById.TryGetValue(e.thingId, out var pawn) && !pawn.Dead)
-                {
-                    var tex = PortraitsCache.Get(pawn, new Vector2(42f, 42f), pawn.Rotation);
-                    if (tex != null) GUI.DrawTexture(new Rect(4f, y + 2f, 42f, 42f), tex);
-                }
-
-                ColonistBinding binding = null;
-                if (registry != null) registry.bindings.TryGetValue(e.thingId, out binding);
-
-                Text.Font = GameFont.Medium;
-                Widgets.Label(new Rect(54f, y, rowRect.width - 160f, 24f), e.name ?? e.thingId);
-                Text.Font = GameFont.Small;
-                string statusText = e.status == "alive" ? "Alive" : e.status == "dead" ? "Dead" : "Archived";
-                string boundText = binding != null && binding.IsBound
-                    ? "→ " + (binding.displayName ?? binding.userId ?? binding.opaqueId)
-                    : "Not bound";
-                Widgets.Label(new Rect(54f, y + 24f, rowRect.width - 160f, 20f), $"{statusText} · {boundText}");
-
-                if (pawnById.TryGetValue(e.thingId, out var selPawn) && !selPawn.Dead)
-                {
-                    if (Widgets.ButtonText(new Rect(rowRect.x + rowRect.width - 96f, y + 12f, 92f, 26f), "Select"))
+                    if (b.status == "archived" && !archived.Any(e => e.thingId == b.thingId))
                     {
-                        SelectPawn(selPawn);
+                        archived.Add(new ColonistRosterEntry { thingId = b.thingId, name = b.pawnName, status = "archived" });
                     }
                 }
+            }
 
-                // Whole-row click opens the details panel (excluding the Select button area).
-                var clickRect = new Rect(rowRect.x, rowRect.y, rowRect.width - 104f, rowRect.height);
-                if (Widgets.ButtonInvisible(clickRect))
+            bool hasSelection = !string.IsNullOrEmpty(selectedThingId);
+            Rect listRect = hasSelection
+                ? new Rect(inRect.x, inRect.y, inRect.width * 0.56f, inRect.height)
+                : inRect;
+
+            const float cardW = 96f;
+            const float cardH = 104f;
+            const float cardGap = 8f;
+            int columns = Math.Max(1, (int)((listRect.width + cardGap) / (cardW + cardGap)));
+            float gridWidth = columns * cardW + (columns - 1) * cardGap;
+
+            var shown = alive.Concat(dead).ToList();
+            float archiveButtonH = archived.Count > 0 ? 30f : 0f;
+            float archiveRowsH = showArchived ? archived.Count * 26f : 0f;
+            float viewHeight = 10f + ((shown.Count + columns - 1) / Math.Max(1, columns)) * (cardH + cardGap)
+                               + archiveButtonH + archiveRowsH + 16f;
+            Rect viewRect = new Rect(0f, 0f, Math.Max(listRect.width - 18f, gridWidth), viewHeight);
+            Widgets.BeginScrollView(listRect, ref scrollPos, viewRect);
+
+            float y = 8f;
+            for (int i = 0; i < shown.Count; i++)
+            {
+                var e = shown[i];
+                int col = i % columns;
+                int row = i / columns;
+                float x = 6f + col * (cardW + cardGap);
+                float cardY = y + row * (cardH + cardGap);
+                Rect cardRect = new Rect(x, cardY, cardW, cardH);
+
+                if (selectedThingId == e.thingId)
+                {
+                    Widgets.DrawBoxSolid(cardRect, new Color(0.16f, 0.22f, 0.34f, 0.9f));
+                }
+                Widgets.DrawBox(cardRect);
+
+                // Portrait (alive only; dead/archived get a plain placeholder tile).
+                if (pawnById.TryGetValue(e.thingId, out var pawn) && !pawn.Dead)
+                {
+                    var tex = PortraitsCache.Get(pawn, new Vector2(56f, 56f), pawn.Rotation);
+                    if (tex != null) GUI.DrawTexture(new Rect(x + (cardW - 56f) / 2f, cardY + 6f, 56f, 56f), tex);
+                }
+                else
+                {
+                    Widgets.DrawBoxSolid(new Rect(x + (cardW - 56f) / 2f, cardY + 6f, 56f, 56f), new Color(0.25f, 0.25f, 0.28f));
+                    Text.Anchor = TextAnchor.MiddleCenter;
+                    Widgets.Label(new Rect(x, cardY + 22f, cardW, 24f), "✝");
+                    Text.Anchor = TextAnchor.UpperLeft;
+                }
+
+                string shortName = pawnById.TryGetValue(e.thingId, out var p2) ? p2.LabelShort
+                    : (corpsePawnById.TryGetValue(e.thingId, out var cp) ? cp.LabelShort : (e.name ?? e.thingId));
+                Text.Anchor = TextAnchor.MiddleCenter;
+                Widgets.Label(new Rect(x + 2f, cardY + 64f, cardW - 4f, 18f), shortName);
+                Text.Font = GameFont.Tiny;
+                Widgets.Label(new Rect(x + 2f, cardY + 82f, cardW - 4f, 16f),
+                    e.status == "dead" ? "Dead" : BoundShort(registry, e.thingId));
+                Text.Font = GameFont.Small;
+                Text.Anchor = TextAnchor.UpperLeft;
+
+                if (Widgets.ButtonInvisible(cardRect))
                 {
                     selectedThingId = e.thingId;
                 }
-
-                y += rowH;
             }
-            if (entries.Count == 0)
+            if (shown.Count == 0)
             {
-                Widgets.Label(new Rect(6f, y, viewRect.width, 24f), "No colonists found yet. They appear here after the first roster sync (about a minute after connecting).");
+                Widgets.Label(new Rect(6f, y, viewRect.width, 24f), "No colonists yet — they appear after the first roster sync.");
             }
+
+            float afterGridY = y + ((shown.Count + columns - 1) / Math.Max(1, columns)) * (cardH + cardGap);
+            if (archived.Count > 0)
+            {
+                string toggleLabel = (showArchived ? "Hide archived " : "Show archived ") + $"({archived.Count})";
+                if (Widgets.ButtonText(new Rect(6f, afterGridY + 4f, 220f, 26f), toggleLabel))
+                {
+                    showArchived = !showArchived;
+                }
+                if (showArchived)
+                {
+                    float ay = afterGridY + archiveButtonH + 6f;
+                    foreach (var e in archived)
+                    {
+                        string bound = BoundShort(registry, e.thingId);
+                        if (Widgets.ButtonText(new Rect(6f, ay, viewRect.width - 12f, 22f),
+                            $"{e.name ?? e.thingId}  ·  Archived · {bound}"))
+                        {
+                            selectedThingId = e.thingId;
+                        }
+                        ay += 26f;
+                    }
+                }
+            }
+
             Widgets.EndScrollView();
 
             if (hasSelection)
             {
-                float detailsX = listRect.width + 10f;
-                Widgets.DrawLineVertical(detailsX - 5f, 0f, inRect.height);
-                Rect detailsRect = new Rect(detailsX + 4f, 0f, inRect.width - detailsX - 4f, inRect.height);
+                float detailsX = listRect.x + listRect.width + 10f;
+                Widgets.DrawLineVertical(detailsX - 5f, inRect.y, inRect.height);
+                Rect detailsRect = new Rect(detailsX + 4f, inRect.y, inRect.x + inRect.width - detailsX - 4f, inRect.height);
                 DrawPawnDetails(detailsRect, selectedThingId, registry, pawnById, corpsePawnById);
             }
+        }
+
+        private static string BoundShort(ColonistRegistryComponent registry, string thingId)
+        {
+            if (registry == null) return "Not bound";
+            return registry.bindings.TryGetValue(thingId, out var b) && b.IsBound
+                ? (b.displayName ?? b.userId ?? b.opaqueId)
+                : "Not bound";
         }
 
         private void DrawPawnDetails(Rect inRect, string thingId, ColonistRegistryComponent registry,
             Dictionary<string, Pawn> pawnById, Dictionary<string, Pawn> corpsePawnById)
         {
+            float x0 = inRect.x;
+            float top = inRect.y;
+
             pawnById.TryGetValue(thingId, out var pawn);
             corpsePawnById.TryGetValue(thingId, out var corpsePawn);
             var shown = pawn ?? corpsePawn;
@@ -213,42 +269,42 @@ namespace ColonyCast
             if (registry != null) registry.bindings.TryGetValue(thingId, out binding);
             string displayName = shown?.Name?.ToStringFull ?? binding?.pawnName ?? thingId;
 
-            float y = 2f;
+            float y = top + 2f;
             if (shown != null && !shown.Dead)
             {
                 var tex = PortraitsCache.Get(shown, new Vector2(84f, 84f), shown.Rotation);
-                if (tex != null) GUI.DrawTexture(new Rect(0f, y, 84f, 84f), tex);
+                if (tex != null) GUI.DrawTexture(new Rect(x0, y, 84f, 84f), tex);
                 y += 92f;
             }
 
             Text.Font = GameFont.Medium;
-            Widgets.Label(new Rect(0f, y, inRect.width, 26f), displayName);
+            Widgets.Label(new Rect(x0, y, inRect.width, 26f), displayName);
             Text.Font = GameFont.Small;
             y += 28f;
 
             string status = binding?.status ?? (shown == null ? "Archived" : shown.Dead ? "Dead" : "Alive");
-            Widgets.Label(new Rect(0f, y, inRect.width, 22f), "Status: " + status);
+            Widgets.Label(new Rect(x0, y, inRect.width, 22f), "Status: " + status);
             y += 22f;
 
             string bound = binding != null && binding.IsBound
                 ? (binding.displayName ?? binding.userId ?? binding.opaqueId) + "  (" + (binding.boundSource ?? "auto") + ")"
                 : "Not bound";
-            Widgets.Label(new Rect(0f, y, inRect.width, 22f), "Bound to: " + bound);
+            Widgets.Label(new Rect(x0, y, inRect.width, 22f), "Bound to: " + bound);
             y += 30f;
 
             if (shown != null && !shown.Dead)
             {
-                Widgets.Label(new Rect(0f, y, inRect.width, 22f),
+                Widgets.Label(new Rect(x0, y, inRect.width, 22f),
                     "Conditions: " + shown.health.hediffSet.hediffs.Count);
                 y += 22f;
                 if (shown.needs?.mood != null)
                 {
-                    Widgets.Label(new Rect(0f, y, inRect.width, 22f),
+                    Widgets.Label(new Rect(x0, y, inRect.width, 22f),
                         "Mood: " + Math.Round(shown.needs.mood.CurLevelPercentage * 100f) + "%");
                     y += 22f;
                 }
                 y += 8f;
-                Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Top skills");
+                Widgets.Label(new Rect(x0, y, inRect.width, 24f), "Top skills");
                 y += 24f;
                 var topSkills = shown.skills.skills
                     .OrderByDescending(s => s.Level)
@@ -256,22 +312,22 @@ namespace ColonyCast
                     .ToList();
                 foreach (var sk in topSkills)
                 {
-                    Widgets.Label(new Rect(12f, y, inRect.width - 12f, 20f),
+                    Widgets.Label(new Rect(x0 + 12f, y, inRect.width - 12f, 20f),
                         $"{sk.def.skillLabel} — {sk.Level}");
                     y += 20f;
                 }
                 y += 10f;
-                if (Widgets.ButtonText(new Rect(0f, y, 170f, 30f), "Select pawn"))
+                if (Widgets.ButtonText(new Rect(x0, y, 170f, 30f), "Select pawn"))
                 {
                     SelectPawn(shown);
                 }
                 y += 40f;
             }
 
-            Widgets.Label(new Rect(0f, y, inRect.width, 44f),
+            Widgets.Label(new Rect(x0, y, inRect.width, 44f),
                 "Manual rebinding arrives in the next update.");
 
-            if (Widgets.ButtonText(new Rect(0f, inRect.height - 34f, 110f, 28f), "Close"))
+            if (Widgets.ButtonText(new Rect(x0, inRect.y + inRect.height - 34f, 110f, 28f), "Close"))
             {
                 selectedThingId = null;
             }

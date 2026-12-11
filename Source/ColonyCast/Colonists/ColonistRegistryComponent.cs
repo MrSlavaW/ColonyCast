@@ -76,6 +76,13 @@ namespace ColonyCast
             foreach (var row in rows)
             {
                 if (row == null || string.IsNullOrEmpty(row.thingId)) continue;
+                // Prune unbound archived ghosts so other colonies'/old saves' records
+                // do not accumulate in this save's registry forever.
+                if (row.status == "archived" && string.IsNullOrEmpty(row.userId) && string.IsNullOrEmpty(row.opaqueId))
+                {
+                    bindings.Remove(row.thingId);
+                    continue;
+                }
                 var b = EnsureBinding(row.thingId, row.name);
                 b.status = string.IsNullOrEmpty(row.status) ? b.status : row.status;
                 b.userId = row.userId;

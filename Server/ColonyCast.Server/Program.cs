@@ -371,7 +371,11 @@ app.MapPost("/colonists/sync", async (HttpRequest req) =>
     var body = await req.ReadFromJsonAsync<ColonistSyncRequest>();
     var ch = store.Channel(chId);
     int synced = body?.colonists != null ? ch.UpsertRoster(body.colonists) : 0;
-    return Results.Ok(new { synced, colonists = ch.ListColonists() });
+    // Return only the rows this save just synced, so other colonies on the same
+    // channel do not leak their (archived) pawns into this save's local registry.
+    var requested = body?.colonists?.Select(e => e.thingId).Where(id => !string.IsNullOrEmpty(id)).ToHashSet() ?? new HashSet<string?>();
+    var rows = ch.ListColonists().Where(r => requested.Contains(r.thingId)).ToList();
+    return Results.Ok(new { synced, colonists = rows });
 });
 
 app.MapGet("/colonists", (HttpRequest req) =>
