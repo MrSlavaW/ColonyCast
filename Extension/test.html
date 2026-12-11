@@ -32,6 +32,7 @@
       <button type="button" data-page="overlay.html">Open Overlay</button>
       <button type="button" data-page="config.html">Open Config</button>
       <button type="button" data-page="live.html">Open Live</button>
+      <button type="button" id="grantBtn">Grant 500 silver to viewer</button>
     </p>
     <pre id="log">Ready. Pick a view above.</pre>
   </div>
@@ -70,6 +71,20 @@
 
       document.querySelectorAll('button[data-page]').forEach(function (btn) {
         btn.addEventListener('click', function () { openView(btn.getAttribute('data-page')); });
+      });
+
+      document.getElementById('grantBtn').addEventListener('click', function () {
+        var channelId = val('channelId') || '98028587';
+        var opaqueId = val('opaqueId') || 'Udevuser';
+        fetch('/dev/harness-grant?channelId=' + encodeURIComponent(channelId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: opaqueId, amount: 500 })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            log(res.ok ? ('Granted. New balance for ' + opaqueId + ': ' + res.d.balance) : ('Grant failed: ' + JSON.stringify(res.d)));
+          })
+          .catch(function (err) { log('Grant error: ' + err.message); });
       });
     })();
   </script>

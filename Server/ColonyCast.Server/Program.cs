@@ -381,6 +381,16 @@ if (devMode)
         return Results.Ok(new { token = $"{header}.{payload}.{sig}", channelId, opaqueId, role });
     });
 
+    app.MapPost("/dev/harness-grant", async (HttpRequest req) =>
+    {
+        var body = await req.ReadFromJsonAsync<GrantRequest>();
+        if (body == null || string.IsNullOrEmpty(body.userId)) return Results.BadRequest(new { error = "userId required" });
+        string channelId = req.Query["channelId"].ToString() is var c && !string.IsNullOrEmpty(c) ? c : "98028587";
+        var ch = store.Channel(channelId);
+        ch.Grant(body.userId, body.amount);
+        return Results.Ok(new { balance = ch.AccrueAndBalance(body.userId) });
+    });
+
     string[] devPages = { "panel.html", "overlay.html", "config.html", "live.html" };
     foreach (var page in devPages)
     {
@@ -402,6 +412,8 @@ if (devMode)
             html = html.Replace(
                 "<script src=\"https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js\"></script>",
                 stub);
+            // Pages live under /dev/ here; pin relative asset URLs to the server root.
+            html = html.Replace("<head>", "<head>\n  <base href=\"/\">", StringComparison.OrdinalIgnoreCase);
             return Results.Content(html, "text/html");
         });
     }
