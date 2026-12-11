@@ -280,3 +280,7 @@ Server/**/obj/
 # ColonyCast dev server database
 colonycast.db*
 
+
+# Generated mod Textures output (source in Source/ColonyCast/Textures)
+/Textures/
+

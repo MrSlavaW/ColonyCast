@@ -1,0 +1,167 @@
+using System.Collections.Generic;
+using System.Linq;
+using RimWorld;
+using Verse;
+
+namespace ColonyCast
+{
+    // One colonist binding, persisted in the save file.
+    public class ColonistBinding : IExposable
+    {
+        public string thingId;
+        public string pawnName;
+        public string status = "alive"; // alive | dead | archived
+        public string userId;
+        public string opaqueId;
+        public string displayName;
+        public string boundSource; // auto | manual
+
+        public bool IsBound => !string.IsNullOrEmpty(userId) || !string.IsNullOrEmpty(opaqueId);
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref thingId, "thingId");
+            Scribe_Values.Look(ref pawnName, "pawnName");
+            Scribe_Values.Look(ref status, "status", "alive");
+            Scribe_Values.Look(ref userId, "userId");
+            Scribe_Values.Look(ref opaqueId, "opaqueId");
+            Scribe_Values.Look(ref displayName, "displayName");
+            Scribe_Values.Look(ref boundSource, "boundSource");
+        }
+    }
+
+    // Colonist registry GameComponent: bindings + roster snapshots for server sync.
+    // Roster status lifecycle: alive -> dead (corpse present) -> gone (body destroyed/absent)
+    // which the server records as "archived" until the streamer acts on the record.
+    public class ColonistRegistryComponent : GameComponent
+    {
+        public Dictionary<string, ColonistBinding> bindings = new Dictionary<string, ColonistBinding>();
+
+        // Rows returned by the server after a sync; applied on the main thread next tick.
+        public List<ColonistRow> PendingRows;
+
+        public ColonistRegistryComponent(Game game)
+        {
+        }
+
+        public static ColonistRegistryComponent Get()
+        {
+            return Current.Game?.GetComponent<ColonistRegistryComponent>();
+        }
+
+        public override void ExposeData()
+        {
+            base.ExposeData();
+            Scribe_Collections.Look(ref bindings, "colonistBindings", LookMode.Deep);
+            if (bindings == null) bindings = new Dictionary<string, ColonistBinding>();
+        }
+
+        public ColonistBinding EnsureBinding(string thingId, string pawnName = null)
+        {
+            if (!bindings.TryGetValue(thingId, out var b))
+            {
+                b = new ColonistBinding { thingId = thingId, pawnName = pawnName };
+                bindings[thingId] = b;
+            }
+            else if (!string.IsNullOrEmpty(pawnName))
+            {
+                b.pawnName = pawnName;
+            }
+            return b;
+        }
+
+        public void ApplyServerRows(List<ColonistRow> rows)
+        {
+            if (rows == null) return;
+            foreach (var row in rows)
+            {
+                if (row == null || string.IsNullOrEmpty(row.thingId)) continue;
+                var b = EnsureBinding(row.thingId, row.name);
+                b.status = string.IsNullOrEmpty(row.status) ? b.status : row.status;
+                b.userId = row.userId;
+                b.opaqueId = row.opaqueId;
+                b.displayName = row.displayName;
+                b.boundSource = row.boundSource;
+            }
+        }
+
+        // Snapshot of the colony roster for the server. Must be called on the main thread.
+        public List<ColonistRosterEntry> CollectEntries()
+        {
+            var entries = new List<ColonistRosterEntry>();
+            var seen = new HashSet<string>();
+
+            // Alive colonists: colony bar (on a loaded map) union world pawns
+            // (caravan/away colonists are still alive, just not on this map).
+            var alivePawns = new List<Pawn>();
+            var map = Find.CurrentMap;
+            if (map != null)
+            {
+                foreach (var p in Find.ColonistBar.GetColonistsInOrder())
+                {
+                    if (p != null && !p.Dead) alivePawns.Add(p);
+                }
+            }
+            var world = Find.World;
+            if (world?.worldPawns != null)
+            {
+                foreach (var p in world.worldPawns.AllPawnsAlive)
+                {
+                    if (p != null && p.RaceProps != null && p.RaceProps.Humanlike &&
+                        p.Faction != null && p.Faction.IsPlayer && !p.IsPrisoner)
+                    {
+                        alivePawns.Add(p);
+                    }
+                }
+            }
+            foreach (var p in alivePawns)
+            {
+                if (!seen.Add(p.ThingID)) continue;
+                entries.Add(new ColonistRosterEntry
+                {
+                    thingId = p.ThingID,
+                    name = p.Name?.ToStringFull ?? p.LabelShort,
+                    status = "alive"
+                });
+            }
+
+            // Dead colonists whose corpse still exists on the loaded map.
+            if (map != null)
+            {
+                foreach (var t in map.listerThings.AllThings)
+                {
+                    if (t is Corpse corpse && corpse.InnerPawn != null)
+                    {
+                        var ip = corpse.InnerPawn;
+                        if (seen.Contains(ip.ThingID)) continue;
+                        if (ip.Faction == null || !ip.Faction.IsPlayer) continue;
+                        if (ip.RaceProps == null || !ip.RaceProps.Humanlike) continue;
+                        seen.Add(ip.ThingID);
+                        entries.Add(new ColonistRosterEntry
+                        {
+                            thingId = ip.ThingID,
+                            name = ip.Name?.ToStringFull ?? ip.LabelShort,
+                            status = "dead"
+                        });
+                    }
+                }
+            }
+
+            // Anything we knew about that is no longer alive or present as a corpse
+            // has had its body destroyed/removed -> "gone" (server records "archived").
+            foreach (var known in bindings.Values.ToList())
+            {
+                if (seen.Contains(known.thingId)) continue;
+                if (known.status == "archived") continue;
+                entries.Add(new ColonistRosterEntry
+                {
+                    thingId = known.thingId,
+                    name = known.pawnName,
+                    status = "gone"
+                });
+            }
+
+            return entries;
+        }
+    }
+}

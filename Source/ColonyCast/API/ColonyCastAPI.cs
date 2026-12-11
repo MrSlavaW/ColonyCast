@@ -254,6 +254,19 @@ namespace ColonyCast
             if (!ok) Log.Warning($"Failed to acknowledge {number} commands; they will be redelivered.");
         }
 
+        public static List<ColonistRow> SyncColonists(List<ColonistRosterEntry> entries)
+        {
+            var result = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "colonists/sync"))
+                {
+                    request.Content = JsonBody(new ColonistSyncRequest { colonists = entries });
+                    return await SendJsonAsync<ColonistListResponse>(request).ConfigureAwait(false);
+                }
+            });
+            return result?.colonists;
+        }
+
         public static void UpdateWorld(string world)
         {
             bool ok = Run(async () =>

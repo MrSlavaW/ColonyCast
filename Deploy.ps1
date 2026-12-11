@@ -16,7 +16,7 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed ($LASTEXITCODE)" }
 
 $dest = Join-Path $RimWorldPath 'Mods\ColonyCast'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-foreach ($name in 'About', 'Defs', 'Languages', '1.7') {
+foreach ($name in 'About', 'Defs', 'Languages', 'Textures', '1.7') {
     $src = Join-Path $root $name
     if (Test-Path $src) { Copy-Item $src -Destination $dest -Recurse -Force }
 }

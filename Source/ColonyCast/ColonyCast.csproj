@@ -46,6 +46,7 @@
       <TargetPath>..\..\LoadFolders.xml</TargetPath>
     </ContentWithTargetPath>
     <ContentWithTargetPath Include="Defs\**" CopyToOutputDirectory="PreserveNewest" TargetPath="..\..\Defs\%(RecursiveDir)%(Filename)%(Extension)" />
+    <ContentWithTargetPath Include="Textures\**" CopyToOutputDirectory="PreserveNewest" TargetPath="..\..\Textures\%(RecursiveDir)%(Filename)%(Extension)" />
     <ContentWithTargetPath Include="Languages\**" CopyToOutputDirectory="PreserveNewest" TargetPath="..\..\Languages\English\Keyed\%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>

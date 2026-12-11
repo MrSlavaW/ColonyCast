@@ -13,6 +13,8 @@ namespace ColonyCast
     {
         static DateTime lastGETRequest = DateTime.UtcNow;
         static readonly TimeSpan timeBetweenRequests = TimeSpan.FromSeconds(30d);
+        static DateTime lastColonistSync = DateTime.MinValue;
+        static readonly TimeSpan colonistSyncInterval = TimeSpan.FromSeconds(60d);
         static ConcurrentQueue<Command> commandQueue = new ConcurrentQueue<Command>();
 
         private DateTime previousDateTime;
@@ -36,6 +38,32 @@ namespace ColonyCast
                     lastGETRequest = DateTime.UtcNow;
                     ServerChecker();
                 }
+            }
+
+            // Colonist roster sync (main-thread snapshot, background HTTP, apply next tick).
+            var registry = ColonistRegistryComponent.Get();
+            if (registry != null && registry.PendingRows != null)
+            {
+                registry.ApplyServerRows(registry.PendingRows);
+                registry.PendingRows = null;
+            }
+            if (registry != null && ColonyCastSettings.initialiseSuccessful &&
+                DateTime.UtcNow - lastColonistSync > colonistSyncInterval)
+            {
+                lastColonistSync = DateTime.UtcNow;
+                var snapshot = registry.CollectEntries();
+                Task.Run(() =>
+                {
+                    try
+                    {
+                        var rows = ColonyCastAPI.SyncColonists(snapshot);
+                        if (rows != null) registry.PendingRows = rows;
+                    }
+                    catch (System.Exception e)
+                    {
+                        Log.Warning($"ColonyCast: colonist sync failed: {e.Message}");
+                    }
+                });
             }
 
             if (commandQueue.TryDequeue(out Command command))

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <MainButtonDef>
+    <defName>ColonyCast_MainButton</defName>
+    <label>ColonyCast</label>
+    <description>ColonyCast colonist bindings, connection status and mod management.</description>
+    <tabWindowClass>ColonyCast.ColonistTabWindow</tabWindowClass>
+    <order>120</order>
+    <iconPath>UI/ColonyCastLogo</iconPath>
+    <validWithoutMap>true</validWithoutMap>
+  </MainButtonDef>
+</Defs>
