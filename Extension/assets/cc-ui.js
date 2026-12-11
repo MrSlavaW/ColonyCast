@@ -69,7 +69,7 @@ window.ColonyCastUI = (function () {
     var endsAtMs = null;
     var reloadDoneFor = null;
 
-    function scoreOf(poll, opt) { return poll.mode === 'silver' ? (opt.silver || 0) : opt.votes; }
+    function scoreOf(poll, opt) { return (poll.mode === 'silver' || poll.mode === 'roulette') ? (opt.silver || 0) : opt.votes; }
 
     function ensureWagerRow() {
       if (wagerRow) return wagerRow;
@@ -99,7 +99,7 @@ window.ColonyCastUI = (function () {
         currentMode = 'votes';
         return;
       }
-      currentMode = poll.mode === 'silver' ? 'silver' : 'votes';
+      currentMode = (poll.mode === 'silver' || poll.mode === 'roulette') ? 'silver' : 'votes';
       if (opts.emptyEl) opts.emptyEl.hidden = true;
       if (opts.containerEl) opts.containerEl.hidden = false;
       if (currentMode === 'silver') {
@@ -828,6 +828,18 @@ window.ColonyCastUI = (function () {
     function pollMode() {
       var sel = document.querySelector('input[name="' + opts.modeName + '"]:checked');
       return sel ? sel.value : 'votes';
+    }
+
+    // Roulette mode has no tie behavior (weighted draw instead) — disable the tie selector.
+    if (opts.tieSelEl) {
+      var syncTieDisabled = function () {
+        var sel = document.querySelector('input[name="' + opts.modeName + '"]:checked');
+        opts.tieSelEl.disabled = !!sel && sel.value === 'roulette';
+      };
+      document.querySelectorAll('input[name="' + opts.modeName + '"]').forEach(function (r) {
+        r.addEventListener('change', syncTieDisabled);
+      });
+      syncTieDisabled();
     }
 
     if (opts.addBtnEl) {

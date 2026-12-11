@@ -240,7 +240,7 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
         return Results.BadRequest(new { error = "question and at least 2 options required" });
     int durationSeconds = Math.Clamp(body.durationSeconds ?? 60, 0, 3600);
     int minVotes = Math.Clamp(body.minVotes ?? 0, 0, 100000);
-    string mode = body.mode == "silver" ? "silver" : "votes";
+    string mode = body.mode is "silver" or "roulette" ? body.mode : "votes";
     string tieBehavior = body.tieBehavior is "random" or "all" ? body.tieBehavior : "none";
     var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options, durationSeconds, minVotes, mode, tieBehavior);
     pubsub.Publish(u.ChannelId, new { type = "poll", poll = PollView.From(poll) });
@@ -255,7 +255,7 @@ app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
     var poll = store.Channel(u.ChannelId).FindPoll(id);
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
     if (body.optionIndex < 0 || body.optionIndex >= poll.Options.Count) return Results.BadRequest(new { error = "optionIndex out of range" });
-    if (poll.Mode == "silver")
+    if (poll.Mode is "silver" or "roulette")
     {
         int amount = body.amount <= 0 ? 1 : body.amount;
         var buy = store.Channel(u.ChannelId).PourSilver(u.OpaqueId, poll, body.optionIndex, amount);
@@ -730,7 +730,7 @@ public sealed class PollView
     public string tieBehavior { get; set; } = "none";
     public List<PollOptionView> options { get; set; } = new();
 
-    public static long ScoreOf(Poll p, PollOption o) => p.Mode == "silver" ? o.Silver : o.Voters.Count;
+    public static long ScoreOf(Poll p, PollOption o) => p.Mode is "silver" or "roulette" ? o.Silver : o.Voters.Count;
 
     public static PollView From(Poll p)
     {
@@ -1579,7 +1579,7 @@ public sealed class ChannelState
         {
             Question = question,
             MinVotes = minVotes,
-            Mode = mode == "silver" ? "silver" : "votes",
+            Mode = mode is "silver" or "roulette" ? mode : "votes",
             TieBehavior = tieBehavior is "random" or "all" ? tieBehavior : "none",
             EndsAtUtc = durationSeconds > 0 ? DateTime.UtcNow.AddSeconds(durationSeconds) : null
         };
@@ -1738,22 +1738,40 @@ public sealed class ChannelState
             var ranked = poll.Options.OrderByDescending(o => PollView.ScoreOf(poll, o)).ToList();
             if (!cancelled && quorumMet && ranked.Count > 0 && PollView.ScoreOf(poll, ranked[0]) > 0)
             {
-                long top = PollView.ScoreOf(poll, ranked[0]);
-                tiedWinners = ranked.Where(o => PollView.ScoreOf(poll, o) == top).ToList();
-                tie = tiedWinners.Count > 1;
-                if (!tie)
+                if (poll.Mode == "roulette")
                 {
-                    winner = ranked[0];
+                    // Weighted draw proportional to silver poured per option.
+                    // Tie behavior does not apply in roulette mode.
+                    long totalSilver = poll.Options.Sum(o => o.Silver);
+                    double roll = Random.Shared.NextDouble() * totalSilver;
+                    double acc = 0;
+                    foreach (var o in poll.Options)
+                    {
+                        if (o.Silver <= 0) continue;
+                        acc += o.Silver;
+                        if (roll < acc) { winner = o; break; }
+                    }
+                    winner ??= ranked[0];
                 }
-                else if (poll.TieBehavior == "random")
+                else
                 {
-                    winner = tiedWinners[Random.Shared.Next(tiedWinners.Count)];
+                    long top = PollView.ScoreOf(poll, ranked[0]);
+                    tiedWinners = ranked.Where(o => PollView.ScoreOf(poll, o) == top).ToList();
+                    tie = tiedWinners.Count > 1;
+                    if (!tie)
+                    {
+                        winner = ranked[0];
+                    }
+                    else if (poll.TieBehavior == "random")
+                    {
+                        winner = tiedWinners[Random.Shared.Next(tiedWinners.Count)];
+                    }
+                    else if (poll.TieBehavior == "all")
+                    {
+                        winner = tiedWinners[0]; // representative for label/votes fields
+                    }
+                    // tieBehavior "none": winner stays null, nothing enqueued
                 }
-                else if (poll.TieBehavior == "all")
-                {
-                    winner = tiedWinners[0]; // representative for label/votes fields
-                }
-                // tieBehavior "none": winner stays null, nothing enqueued
             }
         }
         var result = new PollResultView

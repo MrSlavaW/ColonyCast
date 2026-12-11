@@ -119,6 +119,7 @@
 .form-label { color: var(--cc-muted); font-size: 12px; }
 .form-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 .form-control select { flex: 1; min-width: 0; }
+.form-control select:disabled { opacity: .45; }
 #minVotes, #adminMinVotes { flex: 1; min-width: 0; }
 #pollState, #adminCreateMsg { margin-top: 12px; }
 
