@@ -11,10 +11,13 @@ namespace ColonyCast
     [StaticConstructorOnStartup]
     public static class ServerInitialise
     {
+        public static bool Connecting;
+
         static ServerInitialise() { Init(); }
 
         public static bool Init()
         {
+            Connecting = true;
             // Generate this before validation so that MP clients have this list available otherwise
             // desyncs occur
             ValidCommandPayloadGenerator validCommandPayloadGenerator = ActionList.ActionListToApi();
@@ -28,6 +31,7 @@ namespace ColonyCast
                 {
                     Log.Error("Unable to Connect to ColonyCast server.");
                     ColonyCastSettings.token = "";
+                    Connecting = false;
                     return false;
                 }
 
@@ -43,11 +47,13 @@ namespace ColonyCast
                     ColonyCastAPI.UpdateWorld(world.info.name);
                 }
 
+                Connecting = false;
                 return true;
             } catch (Exception err)
             {
                 Log.Error(err.ToString());
 
+                Connecting = false;
                 return false;
             }
         }

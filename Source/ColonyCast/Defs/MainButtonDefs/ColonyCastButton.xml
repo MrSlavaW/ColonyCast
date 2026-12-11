@@ -7,6 +7,7 @@
     <tabWindowClass>ColonyCast.ColonistTabWindow</tabWindowClass>
     <order>120</order>
     <iconPath>UI/ColonyCastLogo</iconPath>
+    <minimized>true</minimized>
     <validWithoutMap>true</validWithoutMap>
   </MainButtonDef>
 </Defs>

@@ -102,15 +102,21 @@ namespace ColonyCast
                     if (p != null && !p.Dead) alivePawns.Add(p);
                 }
             }
-            var world = Find.World;
-            if (world?.worldPawns != null)
+            var worldObjects = Find.WorldObjects;
+            if (worldObjects != null)
             {
-                foreach (var p in world.worldPawns.AllPawnsAlive)
+                // Colony members away in player caravans are not on the colonist bar
+                // of the loaded map, but they are still our colonists. Everyone else
+                // (guests, prisoners, slaves, stranded world pawns) is excluded.
+                foreach (var caravan in worldObjects.Caravans)
                 {
-                    if (p != null && p.RaceProps != null && p.RaceProps.Humanlike &&
-                        p.Faction != null && p.Faction.IsPlayer && !p.IsPrisoner)
+                    if (caravan == null || caravan.Faction == null || !caravan.Faction.IsPlayer) continue;
+                    foreach (var p in caravan.PawnsListForReading)
                     {
-                        alivePawns.Add(p);
+                        if (p != null && p.IsColonist && !p.Dead)
+                        {
+                            alivePawns.Add(p);
+                        }
                     }
                 }
             }
@@ -136,6 +142,7 @@ namespace ColonyCast
                         if (seen.Contains(ip.ThingID)) continue;
                         if (ip.Faction == null || !ip.Faction.IsPlayer) continue;
                         if (ip.RaceProps == null || !ip.RaceProps.Humanlike) continue;
+                        if (!ip.IsColonist && !bindings.ContainsKey(ip.ThingID)) continue;
                         seen.Add(ip.ThingID);
                         entries.Add(new ColonistRosterEntry
                         {
