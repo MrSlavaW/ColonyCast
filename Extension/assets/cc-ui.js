@@ -198,6 +198,7 @@ window.ColonyCastUI = (function () {
       else if (res.totalVotes === 0) outcome = 'no votes';
       else outcome = 'no winner';
       if (res.enqueuedCount > 1) outcome += ' · ' + res.enqueuedCount + ' options sent';
+      if (res.refunded > 0) outcome += ' · ' + res.refunded + ' silver refunded';
       opts.lastResultEl.textContent = 'Last result: ' + res.question + ' → ' + outcome +
         ' (' + res.winnerVotes + '/' + res.totalVotes + ' votes)';
     }

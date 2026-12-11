@@ -706,6 +706,7 @@ public sealed class Poll
     public List<PollOption> Options { get; } = new();
     public bool Open { get; set; } = true;
     public bool Cancelled { get; set; }
+    public bool Finished { get; set; }
     public DateTime? EndsAtUtc { get; set; }
     public int MinVotes { get; set; }
     public string Mode { get; set; } = "votes"; // "votes" | "silver"
@@ -783,6 +784,7 @@ public sealed class PollResultView
     public bool quorumMet { get; set; } = true;
     public bool cancelled { get; set; }
     public int enqueuedCount { get; set; }
+    public long refunded { get; set; }
 }
 
 public sealed class BuyResult
@@ -952,6 +954,7 @@ public sealed class ServerStore
         AddColumnIfMissing("polls", "mode", "TEXT NOT NULL DEFAULT 'votes'");
         AddColumnIfMissing("polls", "tie_behavior", "TEXT NOT NULL DEFAULT 'none'");
         AddColumnIfMissing("last_results", "enqueued_count", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("last_results", "refunded", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("polls", "ends_at", "TEXT");
         AddColumnIfMissing("polls", "min_votes", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("polls", "cancelled", "INTEGER NOT NULL DEFAULT 0");
@@ -1200,6 +1203,7 @@ public sealed class ChannelState
                     Mode = r.IsDBNull(6) ? "votes" : r.GetString(6),
                     TieBehavior = r.IsDBNull(7) ? "none" : r.GetString(7)
                 };
+                poll.Finished = !poll.Open;
                 ch._polls.Add(poll);
             }
         }
@@ -1248,7 +1252,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued, tie, quorum_met, cancelled, enqueued_count FROM last_results WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued, tie, quorum_met, cancelled, enqueued_count, refunded FROM last_results WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -1266,7 +1270,8 @@ public sealed class ChannelState
                     tie = r.GetInt32(7) != 0,
                     quorumMet = r.GetInt32(8) != 0,
                     cancelled = r.GetInt32(9) != 0,
-                    enqueuedCount = r.GetInt32(10)
+                    enqueuedCount = r.GetInt32(10),
+                    refunded = r.GetInt64(11)
                 };
                 _ = last;
             }
@@ -1743,6 +1748,11 @@ public sealed class ChannelState
 
     private PollResultView FinishPoll(Poll poll, bool cancelled)
     {
+        lock (_lock)
+        {
+            if (poll.Finished) return LastResult ?? new PollResultView { pollId = poll.Id, question = poll.Question };
+            poll.Finished = true;
+        }
         PollOption? winner = null;
         var tiedWinners = new List<PollOption>();
         long total = 0;
@@ -1830,6 +1840,24 @@ public sealed class ChannelState
                 result.enqueuedCount++;
             }
         }
+        // No winner executed (cancelled / tie-none / quorum miss / no votes):
+        // refund every silver contribution in full. Winner path keeps the wager spent.
+        if (!result.enqueued && poll.Mode is "silver" or "roulette")
+        {
+            lock (_lock)
+            {
+                foreach (var opt in poll.Options)
+                {
+                    foreach (var (userId, amount) in opt.Contributions)
+                    {
+                        if (amount <= 0) continue;
+                        _balances[userId] = _balances.GetValueOrDefault(userId) + amount;
+                        PersistBalance(userId);
+                        result.refunded += amount;
+                    }
+                }
+            }
+        }
         lock (_lock) LastResult = result;
         using (var conn = OpenDb(_dbPath))
         {
@@ -1845,15 +1873,15 @@ public sealed class ChannelState
             using var rcmd = conn.CreateCommand();
             rcmd.Transaction = tx;
             rcmd.CommandText = """
-                INSERT INTO last_results (channel_id, poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued, tie, quorum_met, cancelled, enqueued_count)
-                VALUES ($cid, $pid, $q, $label, $hash, $wv, $tv, $enq, $tie, $quorum, $can, $enqc)
+                INSERT INTO last_results (channel_id, poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued, tie, quorum_met, cancelled, enqueued_count, refunded)
+                VALUES ($cid, $pid, $q, $label, $hash, $wv, $tv, $enq, $tie, $quorum, $can, $enqc, $refunded)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     poll_id=excluded.poll_id, question=excluded.question,
                     winner_label=excluded.winner_label, winner_action_hash=excluded.winner_action_hash,
                     winner_votes=excluded.winner_votes, total_votes=excluded.total_votes,
                     enqueued=excluded.enqueued, tie=excluded.tie,
                     quorum_met=excluded.quorum_met, cancelled=excluded.cancelled,
-                    enqueued_count=excluded.enqueued_count
+                    enqueued_count=excluded.enqueued_count, refunded=excluded.refunded
                 """;
             rcmd.Parameters.AddWithValue("$cid", ChannelId);
             rcmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
@@ -1867,6 +1895,7 @@ public sealed class ChannelState
             rcmd.Parameters.AddWithValue("$quorum", result.quorumMet ? 1 : 0);
             rcmd.Parameters.AddWithValue("$can", result.cancelled ? 1 : 0);
             rcmd.Parameters.AddWithValue("$enqc", result.enqueuedCount);
+            rcmd.Parameters.AddWithValue("$refunded", result.refunded);
             rcmd.ExecuteNonQuery();
             tx.Commit();
         }
