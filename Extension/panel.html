@@ -22,8 +22,16 @@
   </div>
 
   <div class="card">
-    <strong>Polls and loyalty store</strong>
-    <p class="muted">Backend connection check:</p>
+    <strong>Loyalty store</strong>
+    <div>Balance: <strong id="balance">—</strong> silver</div>
+    <p>
+      <input id="storeSearch" type="search" placeholder="Search items…" size="24" />
+    </p>
+    <div id="storeItems"><span class="muted">Connecting…</span></div>
+  </div>
+
+  <div class="card">
+    <strong>Connection check</strong>
     <pre id="whoami">—</pre>
   </div>
 
@@ -86,11 +94,79 @@
           .catch(function (err) { console.log('[ColonyCast] poll load failed', err); });
       }
 
+      var balanceEl = document.getElementById('balance');
+      var storeItemsEl = document.getElementById('storeItems');
+      var searchEl = document.getElementById('storeSearch');
+      var currentBalance = 0;
+      var currentItems = [];
+
+      function renderStore() {
+        balanceEl.textContent = currentBalance;
+        storeItemsEl.innerHTML = '';
+        if (currentItems.length === 0) {
+          storeItemsEl.innerHTML = '<span class="muted">No items. Is the mod connected?</span>';
+          return;
+        }
+        currentItems.forEach(function (item) {
+          var row = document.createElement('div');
+          row.style.margin = '6px 0';
+          var label = document.createElement('span');
+          label.textContent = (item.category ? item.category + ': ' : '') + item.name + ' — ' + item.costSilverStore + ' silver ';
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = 'Buy';
+          btn.disabled = currentBalance < item.costSilverStore;
+          btn.addEventListener('click', function () { buy(item.actionHash); });
+          row.appendChild(label);
+          row.appendChild(btn);
+          storeItemsEl.appendChild(row);
+        });
+      }
+
+      function loadStore() {
+        if (!window.ColonyCast || !window.ColonyCast.state.ready) return;
+        var q = encodeURIComponent(searchEl.value || '');
+        window.ColonyCast.authFetch('/twitch/store?q=' + q + '&limit=30')
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+          .then(function (data) {
+            currentBalance = data.balance;
+            currentItems = data.items;
+            renderStore();
+          })
+          .catch(function (err) { console.log('[ColonyCast] store load failed', err); });
+      }
+
+      function buy(actionHash) {
+        window.ColonyCast.authFetch('/twitch/store/buy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actionHash: actionHash, amount: 1 })
+        }).then(function (r) {
+          return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
+        }).then(function (res) {
+          if (res.ok) {
+            currentBalance = res.data.balance;
+            renderStore();
+          } else {
+            console.log('[ColonyCast] buy failed', res.status, res.data);
+            loadStore();
+          }
+        }).catch(function (err) { console.log('[ColonyCast] buy failed', err); });
+      }
+
+      var searchTimer = null;
+      searchEl.addEventListener('input', function () {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(loadStore, 300);
+      });
+
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
           loadPoll();
+          loadStore();
           setInterval(loadPoll, 5000);
+          setInterval(loadStore, 15000);
         }
       }, 300);
       setTimeout(function () { clearInterval(check); }, 15000);

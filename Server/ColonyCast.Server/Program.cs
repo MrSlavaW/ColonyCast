@@ -155,6 +155,45 @@ app.MapGet("/twitch/commands", (HttpRequest req) =>
     return Results.Ok(new { commands = store.Channel(u.ChannelId).Catalogue() });
 });
 
+// ---- Extension: loyalty store ----------------------------------------------
+
+app.MapGet("/twitch/balance", (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    var ch = store.Channel(u.ChannelId);
+    return Results.Ok(new { balance = ch.AccrueAndBalance(u.OpaqueId), silverAwardPoints = ch.SilverAwardPoints });
+});
+
+app.MapGet("/twitch/store", (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    string q = (req.Query["q"].ToString() ?? "").Trim().ToLowerInvariant();
+    int limit = int.TryParse(req.Query["limit"].ToString(), out var lim) ? Math.Clamp(lim, 1, 100) : 30;
+    var ch = store.Channel(u.ChannelId);
+    return Results.Ok(new
+    {
+        balance = ch.AccrueAndBalance(u.OpaqueId),
+        items = ch.StoreItems(q, limit)
+    });
+});
+
+app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    var body = await req.ReadFromJsonAsync<BuyRequest>();
+    if (body == null || string.IsNullOrEmpty(body.actionHash))
+        return Results.BadRequest(new { error = "actionHash required" });
+    int amount = Math.Clamp(body.amount <= 0 ? 1 : body.amount, 1, 10);
+    var ch = store.Channel(u.ChannelId);
+    var result = ch.TryBuy(u.OpaqueId, body.actionHash, amount);
+    if (!result.Ok)
+    {
+        int status = result.Error == "cooldown" ? 429 : 400;
+        return Results.Json(new { error = result.Error, message = result.Message, retryAfterMs = result.RetryAfterMs }, statusCode: status);
+    }
+    return Results.Ok(new { balance = result.Balance, queued = result.Queued });
+});
+
 app.MapGet("/twitch/polls/current", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
@@ -277,6 +316,16 @@ app.MapPost("/dev/enqueue", async (HttpRequest req) =>
     return Results.Ok(new { queued = ch.QueueCount });
 });
 
+app.MapPost("/dev/grant", async (HttpRequest req) =>
+{
+    if (!IsDev(req)) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<GrantRequest>();
+    if (body == null || string.IsNullOrEmpty(body.userId)) return Results.BadRequest(new { error = "userId required" });
+    var ch = store.Channel(DevChannel(req));
+    ch.Grant(body.userId, body.amount);
+    return Results.Ok(new { balance = ch.AccrueAndBalance(body.userId) });
+});
+
 app.MapGet("/dev/state", (HttpRequest req) =>
 {
     if (!IsDev(req)) return Results.Unauthorized();
@@ -354,6 +403,18 @@ public sealed class CreatePollRequest
 
 public sealed class VoteRequest { public int optionIndex { get; set; } }
 
+public sealed class BuyRequest
+{
+    public string? actionHash { get; set; }
+    public int amount { get; set; } = 1;
+}
+
+public sealed class GrantRequest
+{
+    public string? userId { get; set; }
+    public long amount { get; set; }
+}
+
 // ---- Polls -------------------------------------------------------------------
 
 public sealed class PollOption
@@ -410,6 +471,26 @@ public sealed class PollResultView
     public bool enqueued { get; set; }
 }
 
+public sealed class BuyResult
+{
+    public bool Ok { get; init; }
+    public string? Error { get; init; }
+    public string? Message { get; init; }
+    public int RetryAfterMs { get; init; }
+    public long Balance { get; init; }
+    public bool Queued { get; init; }
+
+    public static BuyResult Success(long balance) => new() { Ok = true, Balance = balance, Queued = true };
+    public static BuyResult Fail(string error, string message) => new() { Ok = false, Error = error, Message = message };
+    public static BuyResult Cooldown(int retryAfterMs) => new()
+    {
+        Ok = false,
+        Error = "cooldown",
+        Message = $"On cooldown, retry in {retryAfterMs} ms.",
+        RetryAfterMs = retryAfterMs
+    };
+}
+
 // ---- Store -------------------------------------------------------------------
 
 public sealed class ServerStore
@@ -464,6 +545,10 @@ public sealed class ChannelState
     private readonly Dictionary<string, CommandOptionDto> _options = new();
     private readonly Queue<CommandDto> _queue = new();
     private readonly List<Poll> _polls = new();
+    private readonly Dictionary<string, long> _balances = new();
+    private readonly Dictionary<string, DateTime> _lastAccrualUtc = new();
+    private readonly Dictionary<string, DateTime> _lastGlobalBuyUtc = new();
+    private readonly Dictionary<string, DateTime> _lastLocalBuyUtc = new(); // key: userId|actionHash
 
     public ChannelState(string channelId) => ChannelId = channelId;
     public string ChannelId { get; }
@@ -532,6 +617,97 @@ public sealed class ChannelState
         lock (_lock)
         {
             for (int i = 0; i < count && _queue.Count > 0; i++) _queue.Dequeue();
+        }
+    }
+
+    // Loyalty silver: lazily award SilverAwardPoints per 2 minutes of elapsed
+    // time since the viewer's last accrual, whenever they interact.
+    public long AccrueAndBalance(string userId)
+    {
+        lock (_lock)
+        {
+            var now = DateTime.UtcNow;
+            if (!_lastAccrualUtc.TryGetValue(userId, out var last))
+            {
+                _lastAccrualUtc[userId] = now;
+                return _balances.GetValueOrDefault(userId);
+            }
+            long wholePeriods = (long)((now - last).TotalMinutes / 2);
+            if (wholePeriods > 0 && SilverAwardPoints > 0)
+            {
+                long award = wholePeriods * SilverAwardPoints;
+                _balances[userId] = _balances.GetValueOrDefault(userId) + award;
+                _lastAccrualUtc[userId] = last.AddMinutes(wholePeriods * 2);
+            }
+            return _balances.GetValueOrDefault(userId);
+        }
+    }
+
+    public void Grant(string userId, long amount)
+    {
+        lock (_lock)
+        {
+            _balances[userId] = _balances.GetValueOrDefault(userId) + amount;
+            _lastAccrualUtc.TryAdd(userId, DateTime.UtcNow);
+        }
+    }
+
+    public List<object> StoreItems(string query, int limit)
+    {
+        lock (_lock)
+        {
+            IEnumerable<ValidCommandDto> items = _valid.Values;
+            if (!string.IsNullOrEmpty(query))
+            {
+                items = items.Where(c =>
+                    (c.name ?? "").Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    (c.category ?? "").Contains(query, StringComparison.OrdinalIgnoreCase));
+            }
+            return items
+                .OrderBy(c => c.category).ThenBy(c => c.name)
+                .Take(limit)
+                .Select(c => (object)new
+                {
+                    actionHash = c.actionHash,
+                    name = c.name,
+                    category = c.category,
+                    costSilverStore = _options.TryGetValue(c.actionHash ?? "", out var opt) ? opt.costSilverStore : c.costSilverStore
+                })
+                .ToList();
+        }
+    }
+
+    public BuyResult TryBuy(string userId, string actionHash, int amount)
+    {
+        lock (_lock)
+        {
+            if (!_options.TryGetValue(actionHash, out var opt) || !_valid.ContainsKey(actionHash))
+                return BuyResult.Fail("unknown_item", "Item is not in the catalogue registered by the mod.");
+
+            long balance = AccrueAndBalance(userId);
+            long cost = (long)opt.costSilverStore * amount;
+            if (cost < 0 || balance < cost)
+                return BuyResult.Fail("insufficient_silver", $"Need {cost} silver, balance is {balance}.");
+
+            var now = DateTime.UtcNow;
+            if (_lastGlobalBuyUtc.TryGetValue(actionHash, out var lastGlobal) && opt.globalCooldownMs > 0)
+            {
+                double left = opt.globalCooldownMs - (now - lastGlobal).TotalMilliseconds;
+                if (left > 0) return BuyResult.Cooldown((int)Math.Ceiling(left));
+            }
+            string localKey = userId + "|" + actionHash;
+            if (_lastLocalBuyUtc.TryGetValue(localKey, out var lastLocal) && opt.localCooldownMs > 0)
+            {
+                double left = opt.localCooldownMs - (now - lastLocal).TotalMilliseconds;
+                if (left > 0) return BuyResult.Cooldown((int)Math.Ceiling(left));
+            }
+
+            long newBalance = balance - cost;
+            _balances[userId] = newBalance;
+            _lastGlobalBuyUtc[actionHash] = now;
+            _lastLocalBuyUtc[localKey] = now;
+            _queue.Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = userId });
+            return BuyResult.Success(newBalance);
         }
     }
 

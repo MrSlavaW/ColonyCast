@@ -8,3 +8,4 @@ button { background: #9147ff; color: #fff; border: 0; padding: 8px 12px; border-
 button:disabled { background: #3f3f46; cursor: default; }
 .card { border: 1px solid #2f2f35; border-radius: 8px; padding: 10px; margin-bottom: 10px; }
 .muted { color: #adadb8; font-size: 12px; }
+input, select { background: #0e0e10; color: #efeff1; border: 1px solid #2f2f35; border-radius: 6px; padding: 6px; }
