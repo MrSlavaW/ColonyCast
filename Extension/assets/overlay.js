@@ -157,6 +157,8 @@
     minVotesEl: document.getElementById('adminMinVotes'),
     tieSelEl: document.getElementById('adminTieSel'),
     modeName: 'adminMode',
+    pickerPosition: 'overlay',
+    pickerRightOffset: 584,
     createBtnEl: document.getElementById('adminCreateBtn'),
     statusEl: adminMsgEl,
     onCreated: function (poll) {

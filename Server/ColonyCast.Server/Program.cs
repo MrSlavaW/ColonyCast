@@ -1354,7 +1354,14 @@ public sealed class ChannelState
             return _valid.Values
                 .Where(c => EffectivePollEnabled(c))
                 .OrderBy(c => c.category).ThenBy(c => c.name)
-                .Select(c => (object)new { actionHash = c.actionHash, name = c.name, category = c.category, description = c.description })
+                .Select(c => (object)new
+                {
+                    actionHash = c.actionHash,
+                    name = c.name,
+                    category = c.category,
+                    description = c.description,
+                    costSilverStore = _options.TryGetValue(c.actionHash ?? "", out var o) ? o.costSilverStore : c.costSilverStore
+                })
                 .ToList();
         }
     }

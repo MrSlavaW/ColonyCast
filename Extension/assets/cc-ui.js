@@ -514,7 +514,12 @@ window.ColonyCastUI = (function () {
         input.addEventListener('input', function () {
           row.label = input.value;
           renderResults(resultsEl, input.value, row);
+          if (activeRowIdx === idx && pickerEl && !pickerEl.hidden) {
+            pickerSearchEl.value = input.value;
+            renderPickerList();
+          }
         });
+        input.addEventListener('focus', function () { openPicker(idx); });
         head.appendChild(input);
         var remove = document.createElement('button');
         remove.type = 'button';
@@ -530,6 +535,161 @@ window.ColonyCastUI = (function () {
         wrap.appendChild(resultsEl);
         opts.rowsEl.appendChild(wrap);
       });
+    }
+
+    // ---- Side picker panel ----
+    var pickerEl = null;
+    var pickerListEl = null;
+    var pickerSearchEl = null;
+    var pickerTitleEl = null;
+    var pickerChipsEl = null;
+    var activeRowIdx = null;
+    var pickerCategory = null;
+
+    function ensurePicker() {
+      if (pickerEl) return pickerEl;
+      pickerEl = document.createElement('div');
+      pickerEl.className = 'opt-picker ' + (opts.pickerPosition === 'overlay' ? 'overlay-pos' : 'page-pos');
+      pickerEl.style.right = (opts.pickerRightOffset != null ? opts.pickerRightOffset : 24) + 'px';
+      pickerEl.hidden = true;
+
+      var head = document.createElement('div');
+      head.className = 'cc-picker-head';
+      pickerTitleEl = document.createElement('span');
+      head.appendChild(pickerTitleEl);
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'cc-picker-close';
+      closeBtn.textContent = '×';
+      closeBtn.setAttribute('aria-label', 'Close picker');
+      closeBtn.addEventListener('click', closePicker);
+      head.appendChild(closeBtn);
+      pickerEl.appendChild(head);
+
+      pickerSearchEl = document.createElement('input');
+      pickerSearchEl.type = 'search';
+      pickerSearchEl.className = 'cc-picker-search';
+      pickerSearchEl.placeholder = 'Search commands…';
+      pickerSearchEl.addEventListener('input', renderPickerList);
+      pickerEl.appendChild(pickerSearchEl);
+
+      pickerChipsEl = document.createElement('div');
+      pickerChipsEl.className = 'cc-chips cc-picker-chips';
+      pickerEl.appendChild(pickerChipsEl);
+
+      pickerListEl = document.createElement('div');
+      pickerListEl.className = 'cc-picker-list';
+      pickerEl.appendChild(pickerListEl);
+
+      document.body.appendChild(pickerEl);
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closePicker();
+      });
+      return pickerEl;
+    }
+
+    function buildPickerChips() {
+      pickerChipsEl.innerHTML = '';
+      var cats = [];
+      commands.forEach(function (c) {
+        var cat = c.category || 'Other';
+        if (cats.indexOf(cat) < 0) cats.push(cat);
+      });
+      var mk = function (label, value) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip' + (pickerCategory === value ? ' active' : '');
+        chip.textContent = label;
+        chip.addEventListener('click', function () {
+          pickerCategory = value;
+          buildPickerChips();
+          renderPickerList();
+        });
+        pickerChipsEl.appendChild(chip);
+      };
+      mk('All', null);
+      sortCategories(cats).forEach(function (cat) { mk(cat, cat); });
+    }
+
+    function renderPickerList() {
+      if (!pickerListEl) return;
+      var q = (pickerSearchEl.value || '').trim().toLowerCase();
+      var items = commands.filter(function (c) {
+        if (pickerCategory && (c.category || 'Other') !== pickerCategory) return false;
+        if (!q) return true;
+        return (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.category || '').toLowerCase().indexOf(q) >= 0;
+      }).slice(0, 80);
+      pickerListEl.innerHTML = '';
+      if (!items.length) {
+        pickerListEl.innerHTML = '<div class="muted">Nothing found. Is the mod connected?</div>';
+        return;
+      }
+      items.forEach(function (cmd) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'picker-item';
+        var name = document.createElement('span');
+        name.className = 'picker-name';
+        name.textContent = cmd.name;
+        btn.appendChild(name);
+        if (cmd.costSilverStore > 0) {
+          var cost = document.createElement('span');
+          cost.className = 'picker-cost';
+          cost.appendChild(silverIconEl());
+          cost.appendChild(document.createTextNode(String(cmd.costSilverStore)));
+          btn.appendChild(cost);
+        }
+        var cat = document.createElement('span');
+        cat.className = 'picker-cat';
+        cat.textContent = cmd.category || '';
+        btn.appendChild(cat);
+        var star = document.createElement('span');
+        star.className = 'fav-star';
+        star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+        star.title = 'Toggle favourite';
+        star.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          toggleFav(cmd);
+          star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+        });
+        btn.appendChild(star);
+        btn.addEventListener('click', function () { pickCommand(cmd); });
+        pickerListEl.appendChild(btn);
+      });
+    }
+
+    function pickCommand(cmd) {
+      if (activeRowIdx == null || !rows[activeRowIdx]) return;
+      rows[activeRowIdx].hash = cmd.actionHash;
+      rows[activeRowIdx].label = cmd.name;
+      var pickedIdx = activeRowIdx;
+      closePicker();
+      renderRows();
+      // Focus the next empty option for fast keyboard flow.
+      var inputs = opts.rowsEl.querySelectorAll('.opt-head input[type="search"]');
+      for (var i = 0; i < inputs.length; i++) {
+        if (i !== pickedIdx && !rows[i].hash) { inputs[i].focus(); break; }
+      }
+    }
+
+    function openPicker(idx) {
+      ensurePicker();
+      activeRowIdx = idx;
+      pickerTitleEl.textContent = 'Option ' + (idx + 1) + ' — choose a command';
+      pickerSearchEl.value = rows[idx] ? (rows[idx].label || '') : '';
+      pickerCategory = null;
+      buildPickerChips();
+      renderPickerList();
+      pickerEl.hidden = false;
+      void pickerEl.offsetWidth;
+      pickerEl.classList.add('open');
+    }
+
+    function closePicker() {
+      if (!pickerEl) return;
+      pickerEl.classList.remove('open');
+      pickerEl.hidden = true;
+      activeRowIdx = null;
     }
 
     function loadCommands() {
