@@ -938,12 +938,25 @@ window.ColonyCastUI = (function () {
   // the public roster and an archived (memorial) section.
   function createColonists(opts) {
     var countdownTimer = null;
+    var archivedOpen = false;
+
+    function findScroller() {
+      var el = opts.containerEl;
+      while (el && el !== document.body) {
+        if (el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY !== 'visible') return el;
+        el = el.parentElement;
+      }
+      return null;
+    }
 
     function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
 
     function render(data) {
       var root = opts.containerEl;
+      var scroller = findScroller();
+      var savedScrollTop = scroller ? scroller.scrollTop : 0;
       root.innerHTML = '';
+      requestAnimationFrame(function () { if (scroller) scroller.scrollTop = savedScrollTop; });
 
       function sectionHead(text) {
         var h = document.createElement('div');
@@ -1007,14 +1020,17 @@ window.ColonyCastUI = (function () {
       });
 
       if (data.publicRoster) {
-        var aliveDead = (data.all || []).filter(function (c) { return c.status !== 'archived'; });
-        var archived = (data.all || []).filter(function (c) { return c.status === 'archived'; });
+        var mineIds = new Set((data.mine || []).map(function (c) { return c.thingId; }));
+        var aliveDead = (data.all || []).filter(function (c) { return c.status !== 'archived' && !mineIds.has(c.thingId); });
+        var archived = (data.all || []).filter(function (c) { return c.status === 'archived' && !mineIds.has(c.thingId); });
         if (aliveDead.length) {
           sectionHead('Colonists');
           aliveDead.forEach(function (c) { root.appendChild(colonistRow(c, false)); });
         }
         if (archived.length) {
           var details = document.createElement('details');
+          details.open = archivedOpen;
+          details.addEventListener('toggle', function () { archivedOpen = details.open; });
           var summary = document.createElement('summary');
           summary.className = 'cc-sect-head';
           summary.textContent = 'Archived (' + archived.length + ')';

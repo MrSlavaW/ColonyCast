@@ -1247,6 +1247,13 @@ public sealed class ServerStore
                 """;
             backfill.ExecuteNonQuery();
         }
+        // One-time hygiene: pre-colony-scoping syncs left unbound archived ghosts
+        // from other saves in the legacy colony. Bound memorials are kept.
+        using (var cleanup = conn.CreateCommand())
+        {
+            cleanup.CommandText = "DELETE FROM colonists WHERE colony_id = 'legacy' AND status = 'archived' AND user_id IS NULL AND opaque_id IS NULL";
+            cleanup.ExecuteNonQuery();
+        }
         AddColumnIfMissing("polls", "mode", "TEXT NOT NULL DEFAULT 'votes'");
         AddColumnIfMissing("polls", "tie_behavior", "TEXT NOT NULL DEFAULT 'none'");
         AddColumnIfMissing("last_results", "enqueued_count", "INTEGER NOT NULL DEFAULT 0");
