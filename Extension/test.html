@@ -5,47 +5,136 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ColonyCast — local test harness</title>
   <link rel="stylesheet" href="assets/design.css" />
-  <link rel="stylesheet" href="assets/style.css" />
+  <style>
+    /* Simulated Twitch player stage with a harness control sidebar.
+       Overlay view fills the stage (like on a real channel page);
+       panel view renders as a 340px column under a fake video area;
+       config/live render as centered dashboard pages. */
+    html, body { height: 100%; }
+    body {
+      margin: 0; display: flex; background: #0e0e10; color: var(--cc-text);
+      font-family: var(--cc-font); overflow: hidden;
+    }
+
+    .controls {
+      width: 320px; flex: none; background: #18181b; border-right: 1px solid #2f2f35;
+      padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    body.panel-hidden .controls { display: none; }
+    .controls h1 { font-size: 17px; margin: 0; }
+    .controls label { display: block; font-size: 12px; color: var(--cc-muted); margin-bottom: 10px; }
+    .controls input, .controls select { width: 100%; box-sizing: border-box; margin-top: 4px; }
+    .view-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .view-grid button { width: 100%; }
+    .grant-btn { background: var(--cc-panel-3); border: 1px solid var(--cc-border); }
+    .grant-btn:hover:not(:disabled) { background: #26395a; filter: none; }
+    #log { white-space: pre-wrap; word-break: break-word; min-height: 54px; }
+    .hint { font-size: 12px; color: var(--cc-muted); line-height: 1.5; }
+
+    .stage-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+    .stage-bar {
+      display: flex; align-items: center; gap: 10px; padding: 8px 12px;
+      background: #18181b; border-bottom: 1px solid #2f2f35; font-size: 12px; color: var(--cc-muted);
+    }
+    .stage-bar button { padding: 5px 12px; font-size: 12px; }
+
+    #stage {
+      flex: 1; position: relative; overflow: hidden;
+      /* fake game capture backdrop */
+      background:
+        radial-gradient(ellipse 60% 40% at 30% 35%, rgba(110, 140, 70, .35), transparent 60%),
+        radial-gradient(ellipse 50% 35% at 75% 70%, rgba(90, 70, 40, .4), transparent 60%),
+        linear-gradient(180deg, #22301d, #141a10);
+    }
+    #stage .stage-label {
+      position: absolute; left: 50%; top: 22%; transform: translateX(-50%);
+      color: rgba(255,255,255,.35); font-size: 14px; letter-spacing: .4px; pointer-events: none;
+      text-align: center;
+    }
+    #view { position: absolute; border: 0; background: transparent; }
+
+    /* Overlay: fills the whole player, like on Twitch */
+    #stage.mode-overlay #view { inset: 0; width: 100%; height: 100%; }
+
+    /* Panel: fake video on top, 340px panel column below it */
+    #stage.mode-panel { background: linear-gradient(180deg, #22301d 0 52%, #0e0e10 52%); }
+    #stage.mode-panel #view {
+      left: 50%; top: 54%; transform: translateX(-50%);
+      width: 340px; height: 44%; background: var(--cc-bg);
+      border: 1px solid #2f2f35; border-radius: 0 0 8px 8px;
+    }
+
+    /* Config / Live: centered dashboard page */
+    #stage.mode-page #view {
+      left: 50%; top: 18px; transform: translateX(-50%);
+      width: min(760px, 94%); height: calc(100% - 36px); background: var(--cc-bg);
+      border: 1px solid #2f2f35; border-radius: 10px;
+    }
+  </style>
 </head>
 <body>
-  <h1>ColonyCast — local test harness</h1>
-  <div class="card">
-    <p class="muted">
-      Dev mode only (server env <code>COLONYCAST_DEV_MODE=true</code>). Simulates the Twitch
-      Extension Helper: pick a fake viewer identity, then open the real panel / overlay /
-      config / live views below. The server signs a genuine extension JWT for the chosen
-      identity, so backend auth, pairing, polls and store run exactly as in production.
-    </p>
-    <p>
-      <label>Channel ID <input id="channelId" type="text" value="98028587" size="14" /></label>
-      <label>Viewer ID (opaque) <input id="opaqueId" type="text" value="U98028587" size="16" /></label>
-      <label>Role
-        <select id="role">
-          <option value="broadcaster" selected>broadcaster</option>
-          <option value="moderator">moderator</option>
-          <option value="viewer">viewer</option>
-        </select>
-      </label>
-    </p>
-    <p>
-      <button type="button" data-page="panel.html">Open Panel</button>
-      <button type="button" data-page="overlay.html">Open Overlay</button>
-      <button type="button" data-page="config.html">Open Config</button>
-      <button type="button" data-page="live.html">Open Live</button>
-      <button type="button" id="grantBtn">Grant 500 silver to viewer</button>
-    </p>
-    <pre id="log">Ready. Pick a view above.</pre>
-  </div>
-  <iframe id="view" name="view" title="ColonyCast test view"
-          style="width:100%;height:760px;border:1px solid var(--cc-border);border-radius:10px;background:#0b1220"></iframe>
+  <aside class="controls">
+    <h1>ColonyCast test harness</h1>
+    <div class="hint">
+      Simulates the Twitch Extension Helper. The server signs a genuine JWT for the
+      identity below (dev mode only), so backend auth, pairing, polls and store run
+      exactly as in production — no Twitch, no live stream required.
+    </div>
+
+    <label>Channel ID
+      <input id="channelId" type="text" value="98028587" />
+    </label>
+    <label>Viewer ID (opaque)
+      <input id="opaqueId" type="text" value="U98028587" />
+    </label>
+    <label>Role
+      <select id="role">
+        <option value="broadcaster" selected>broadcaster</option>
+        <option value="moderator">moderator</option>
+        <option value="viewer">viewer</option>
+      </select>
+    </label>
+
+    <div class="view-grid">
+      <button type="button" data-page="overlay.html">Overlay</button>
+      <button type="button" data-page="panel.html">Panel</button>
+      <button type="button" data-page="config.html">Config</button>
+      <button type="button" data-page="live.html">Live</button>
+    </div>
+    <button type="button" id="grantBtn" class="grant-btn">Grant 500 silver to viewer</button>
+
+    <pre id="log">Ready.</pre>
+    <div class="hint">
+      Tip: use broadcaster for Live/Config, a different viewer ID for Panel/Overlay voting.
+      Toggle the sidebar with the button above the stage.
+    </div>
+  </aside>
+
+  <main class="stage-wrap">
+    <div class="stage-bar">
+      <button type="button" id="togglePanelBtn">Toggle controls</button>
+      <span>Simulated Twitch player — ColonyCast views render inside it</span>
+    </div>
+    <div id="stage" class="mode-overlay">
+      <div class="stage-label">simulated game capture</div>
+      <iframe id="view" name="view" title="ColonyCast test view"></iframe>
+    </div>
+  </main>
 
   <script>
     (function () {
       var logEl = document.getElementById('log');
       var frame = document.getElementById('view');
+      var stage = document.getElementById('stage');
 
       function log(text) { logEl.textContent = text; }
       function val(id) { return document.getElementById(id).value.trim(); }
+
+      function modeFor(page) {
+        if (page === 'overlay.html') return 'mode-overlay';
+        if (page === 'panel.html') return 'mode-panel';
+        return 'mode-page';
+      }
 
       function openView(page) {
         var channelId = val('channelId') || '98028587';
@@ -53,7 +142,7 @@
         var role = val('role') || 'viewer';
         var url = '/dev/twitch-token?channelId=' + encodeURIComponent(channelId) +
           '&opaqueId=' + encodeURIComponent(opaqueId) + '&role=' + encodeURIComponent(role);
-        log('Requesting test token for ' + opaqueId + ' (' + role + ') on channel ' + channelId + '…');
+        log('Requesting test token for ' + opaqueId + ' (' + role + ')…');
         fetch(url)
           .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
           .then(function (res) {
@@ -61,9 +150,9 @@
               log('Token request failed (HTTP ' + res.status + '). Is COLONYCAST_DEV_MODE=true on the server? ' + JSON.stringify(res.d));
               return;
             }
-            var src = '/dev/' + page + '?token=' + encodeURIComponent(res.d.token) +
+            stage.className = modeFor(page);
+            frame.src = '/dev/' + page + '?token=' + encodeURIComponent(res.d.token) +
               '&channelId=' + encodeURIComponent(channelId);
-            frame.src = src;
             log('Opened ' + page + ' as ' + opaqueId + ' (' + role + ').');
           })
           .catch(function (err) { log('Token request error: ' + err.message); });
@@ -86,6 +175,13 @@
           })
           .catch(function (err) { log('Grant error: ' + err.message); });
       });
+
+      document.getElementById('togglePanelBtn').addEventListener('click', function () {
+        document.body.classList.toggle('panel-hidden');
+      });
+
+      // Start with the overlay view, like a real channel page.
+      openView('overlay.html');
     })();
   </script>
 </body>
