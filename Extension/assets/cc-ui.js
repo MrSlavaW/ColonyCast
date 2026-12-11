@@ -206,6 +206,20 @@ window.ColonyCastUI = (function () {
 
     function onBalance() { if (opts.onBalance) opts.onBalance(balance); }
 
+    var favHashes = loadFavouriteHashes();
+    function isFav(hash) { return favHashes.has(hash); }
+    function toggleFav(item) {
+      var arr = [];
+      try { arr = JSON.parse(localStorage.getItem(FAVOURITES_KEY) || '[]'); } catch (e) {}
+      if (isFav(item.actionHash)) {
+        arr = arr.filter(function (f) { return f.hash !== item.actionHash; });
+      } else {
+        arr.push({ hash: item.actionHash, name: item.name, category: item.category });
+      }
+      try { localStorage.setItem(FAVOURITES_KEY, JSON.stringify(arr)); } catch (e) {}
+      favHashes = loadFavouriteHashes();
+    }
+
     function buildChips() {
       if (!opts.chipsEl) return;
       opts.chipsEl.innerHTML = '';
@@ -223,7 +237,8 @@ window.ColonyCastUI = (function () {
       var favChip = document.createElement('button');
       favChip.type = 'button';
       favChip.className = 'chip' + (activeCategory === FAVOURITES_FILTER ? ' active' : '');
-      favChip.textContent = '★ Favourites';
+      var favCount = loadFavouriteHashes().size;
+      favChip.textContent = '★ Favourites' + (favCount ? ' (' + favCount + ')' : '');
       favChip.addEventListener('click', function () { activeCategory = FAVOURITES_FILTER; buildChips(); render(); notifyFilterState(); });
       opts.chipsEl.appendChild(favChip);
       sortCategories(cats).forEach(function (cat) {
@@ -276,6 +291,19 @@ window.ColonyCastUI = (function () {
     function itemCard(item) {
       var card = document.createElement('div');
       card.className = 'item-card';
+
+      var star = document.createElement('button');
+      star.type = 'button';
+      star.className = 'fav-star-btn item-fav-star';
+      star.textContent = isFav(item.actionHash) ? '★' : '☆';
+      star.title = 'Toggle favourite';
+      star.addEventListener('click', function () {
+        toggleFav(item);
+        star.textContent = isFav(item.actionHash) ? '★' : '☆';
+        buildChips();
+        if (activeCategory === FAVOURITES_FILTER) render();
+      });
+      card.appendChild(star);
 
       var name = document.createElement('div');
       name.className = 'item-name';
@@ -339,6 +367,19 @@ window.ColonyCastUI = (function () {
       label.appendChild(silverIconEl());
       label.appendChild(document.createTextNode(' ' + item.costSilverStore + ' '));
       row.appendChild(label);
+      var star = document.createElement('button');
+      star.type = 'button';
+      star.className = 'fav-star-btn';
+      star.textContent = isFav(item.actionHash) ? '★' : '☆';
+      star.title = 'Toggle favourite';
+      star.addEventListener('click', function () {
+        toggleFav(item);
+        star.textContent = isFav(item.actionHash) ? '★' : '☆';
+        buildChips();
+        if (activeCategory === FAVOURITES_FILTER) render();
+      });
+      row.appendChild(star);
+      row.appendChild(document.createTextNode(' '));
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = 'Buy';
@@ -353,6 +394,7 @@ window.ColonyCastUI = (function () {
     }
 
     function render() {
+      favHashes = loadFavouriteHashes();
       var items = visibleItems();
       opts.groupsEl.innerHTML = '';
       if (opts.mode === 'grid') {

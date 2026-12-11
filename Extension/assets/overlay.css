@@ -157,10 +157,13 @@ button { font-family: var(--cc-font); }
 .store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
 .cc-chips { max-height: 98px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
 .item-card {
+  position: relative;
   background: var(--cc-panel-2); border: 1px solid var(--cc-border-soft);
   border-radius: var(--cc-radius); padding: 10px; text-align: center;
   transition: border-color .12s ease, transform .12s ease;
 }
+.item-fav-star { position: absolute; top: 3px; right: 5px; }
+.item-card .item-name { padding: 0 16px; }
 .item-card:hover { border-color: var(--cc-border); transform: translateY(-1px); }
 .item-name {
   font-size: 13px; font-weight: 600; min-height: 34px; overflow: hidden;
