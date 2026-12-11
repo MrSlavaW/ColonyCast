@@ -16,7 +16,7 @@ button { font-family: var(--cc-font); }
 .toggle-btn {
   width: 46px; height: 46px; flex: none;
   border-radius: var(--cc-radius); border: 1px solid var(--cc-border);
-  background: var(--cc-panel) url('logo.svg') center / 38px no-repeat;
+  background: var(--cc-panel) url('logo-original.png') center / 38px no-repeat;
   cursor: pointer; pointer-events: auto;
   box-shadow: 0 4px 16px rgba(0,0,0,.45);
   transition: transform .12s ease, border-color .12s ease;
@@ -112,14 +112,14 @@ button { font-family: var(--cc-font); }
 
 .logo-btn {
   width: 34px; height: 34px; margin-left: 6px; border-radius: 8px; cursor: pointer;
-  border: 1px solid var(--cc-border); background: var(--cc-panel-3) url('logo.svg') center / 26px no-repeat;
+  border: 1px solid var(--cc-border); background: var(--cc-panel-3) url('logo-original.png') center / 26px no-repeat;
 }
 .logo-btn:hover { border-color: var(--cc-accent); }
 
 .empty { text-align: center; color: var(--cc-muted); padding: 52px 12px; }
 .empty-logo {
   width: 60px; height: 60px; margin: 0 auto 14px; opacity: .55;
-  background: url('logo.svg') center / contain no-repeat;
+  background: url('logo-original.png') center / contain no-repeat;
 }
 
 .poll-question { font-size: 16px; font-weight: 700; margin-bottom: 12px; }
