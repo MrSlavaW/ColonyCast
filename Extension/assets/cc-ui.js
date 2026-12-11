@@ -7,6 +7,12 @@ window.ColonyCastUI = (function () {
   function ready() { return window.ColonyCast && window.ColonyCast.state.ready; }
   function authFetch(path, options) { return window.ColonyCast.authFetch(path, options); }
 
+  // RimWorld def labels are lowercase ("bionic eye"); storefronts capitalize the first letter.
+  function displayName(name) {
+    if (!name) return name;
+    return name.charAt(0).toUpperCase() + name.slice(1);
+  }
+
   function silverIconEl() {
     var img = document.createElement('img');
     img.src = 'assets/silver.svg';
@@ -98,11 +104,11 @@ window.ColonyCastUI = (function () {
         var score = scoreOf(poll, opt);
         var pct = total > 0 ? Math.round(100 * score / total) : 0;
         if (currentMode === 'silver') {
-          btn.appendChild(document.createTextNode(opt.label + ' — '));
+          btn.appendChild(document.createTextNode(displayName(opt.label) + ' — '));
           btn.appendChild(silverIconEl());
           btn.appendChild(document.createTextNode(' ' + score + ' (' + pct + '%) · ' + opt.votes + ' voters'));
         } else {
-          btn.textContent = opt.label + ' — ' + opt.votes + ' (' + pct + '%)';
+          btn.textContent = displayName(opt.label) + ' — ' + opt.votes + ' (' + pct + '%)';
         }
         var bar = document.createElement('div');
         bar.className = 'poll-bar';
@@ -254,7 +260,7 @@ window.ColonyCastUI = (function () {
 
       var name = document.createElement('div');
       name.className = 'item-name';
-      name.textContent = item.name;
+      name.textContent = displayName(item.name);
       card.appendChild(name);
 
       var qtyVal = 1;
@@ -310,7 +316,7 @@ window.ColonyCastUI = (function () {
       var row = document.createElement('div');
       row.style.margin = '6px 0';
       var label = document.createElement('span');
-      label.appendChild(document.createTextNode((item.category ? item.category + ': ' : '') + item.name + ' — '));
+      label.appendChild(document.createTextNode((item.category ? item.category + ': ' : '') + displayName(item.name) + ' — '));
       label.appendChild(silverIconEl());
       label.appendChild(document.createTextNode(' ' + item.costSilverStore + ' '));
       row.appendChild(label);
@@ -444,7 +450,7 @@ window.ColonyCastUI = (function () {
         var chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'chip';
-        chip.textContent = f.name;
+        chip.textContent = displayName(f.name);
         chip.addEventListener('click', function () { applyCommand(f); });
         opts.favChipsEl.appendChild(chip);
       });
@@ -458,7 +464,7 @@ window.ColonyCastUI = (function () {
         row = rows[rows.length - 1];
       }
       row.hash = fav.hash || fav.actionHash;
-      row.label = fav.name;
+      row.label = displayName(fav.name);
       renderRows();
     }
 
@@ -477,7 +483,7 @@ window.ColonyCastUI = (function () {
         btn.type = 'button';
         btn.className = 'opt-result';
         var label = document.createElement('span');
-        label.textContent = (cmd.category ? cmd.category + ': ' : '') + cmd.name;
+        label.textContent = (cmd.category ? cmd.category + ': ' : '') + displayName(cmd.name);
         btn.appendChild(label);
         var star = document.createElement('span');
         star.className = 'fav-star';
@@ -491,7 +497,7 @@ window.ColonyCastUI = (function () {
         btn.appendChild(star);
         btn.addEventListener('click', function () {
           row.hash = cmd.actionHash;
-          row.label = cmd.name;
+          row.label = displayName(cmd.name);
           renderRows();
         });
         container.appendChild(btn);
@@ -642,7 +648,7 @@ window.ColonyCastUI = (function () {
         btn.className = 'picker-item';
         var name = document.createElement('span');
         name.className = 'picker-name';
-        name.textContent = cmd.name;
+        name.textContent = displayName(cmd.name);
         btn.appendChild(name);
         if (cmd.costSilverStore > 0) {
           var cost = document.createElement('span');
@@ -674,7 +680,7 @@ window.ColonyCastUI = (function () {
     function pickCommand(cmd) {
       if (activeRowIdx == null || !rows[activeRowIdx]) return;
       rows[activeRowIdx].hash = cmd.actionHash;
-      rows[activeRowIdx].label = cmd.name;
+      rows[activeRowIdx].label = displayName(cmd.name);
       var pickedIdx = activeRowIdx;
       closePicker();
       renderRows();
@@ -783,6 +789,7 @@ window.ColonyCastUI = (function () {
 
   return {
     silverIconEl: silverIconEl,
+    displayName: displayName,
     setBalanceText: setBalanceText,
     installFilterToggle: installFilterToggle,
     createPolls: createPolls,
