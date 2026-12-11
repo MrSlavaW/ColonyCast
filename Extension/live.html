@@ -21,9 +21,11 @@
     <div id="optionRows"></div>
     <button type="button" id="addOptionBtn">Add option</button>
 
-    <div class="controls-stack">
-      <div class="row-controls">
-        <label>Duration
+    <hr class="form-divider" />
+    <div class="form-grid">
+      <div class="form-row">
+        <span class="form-label">Duration</span>
+        <div class="form-control">
           <select id="durationSel">
             <option value="0">Manual</option>
             <option value="30">30 sec</option>
@@ -34,25 +36,35 @@
           </select>
           <input id="durationCustom" type="number" min="1" max="3600" placeholder="seconds"
                  style="width:96px;display:none" />
-        </label>
+        </div>
       </div>
-      <div class="row-controls">
-        <span class="seg" role="radiogroup" aria-label="Poll mode">
-          <label><input type="radio" name="pollMode" value="votes" checked /><span>Votes</span></label>
-          <label><input type="radio" name="pollMode" value="silver" /><span>Silver wager</span></label>
-        </span>
-        <label>Min. votes / silver
-          <input id="minVotes" type="number" min="0" value="0" style="width:72px" />
-        </label>
-        <label>On tie
+      <div class="form-row">
+        <span class="form-label">Mode</span>
+        <div class="form-control">
+          <span class="seg" role="radiogroup" aria-label="Poll mode">
+            <label><input type="radio" name="pollMode" value="votes" checked /><span>Votes</span></label>
+            <label><input type="radio" name="pollMode" value="silver" /><span>Silver wager</span></label>
+          </span>
+        </div>
+      </div>
+      <div class="form-row">
+        <span class="form-label">Min. votes / silver</span>
+        <div class="form-control">
+          <input id="minVotes" type="number" min="0" value="0" style="width:84px" />
+        </div>
+      </div>
+      <div class="form-row">
+        <span class="form-label">On tie</span>
+        <div class="form-control">
           <select id="tieSel">
             <option value="none" selected>Nothing</option>
             <option value="random">Random winner</option>
             <option value="all">All tied options</option>
           </select>
-        </label>
+        </div>
       </div>
     </div>
+    <hr class="form-divider" />
 
     <p>
       <button type="button" id="createBtn">Create poll</button>

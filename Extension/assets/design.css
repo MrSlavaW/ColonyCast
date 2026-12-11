@@ -112,6 +112,13 @@
 .seg span { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 13px; color: var(--cc-muted); }
 .seg input:checked + span { background: var(--cc-accent); color: #fff; font-weight: 700; }
 .row-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin: 12px 0; }
+/* Poll form structure: option rows, divider, aligned settings grid, divider, actions */
+.form-divider { border: 0; border-top: 1px solid var(--cc-border-soft); margin: 14px 0; }
+.form-grid { display: flex; flex-direction: column; gap: 10px; }
+.form-row { display: grid; grid-template-columns: 136px 1fr; align-items: center; gap: 10px; }
+.form-label { color: var(--cc-muted); font-size: 12px; }
+.form-control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
+
 .controls-stack { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
 .controls-stack .row-controls { margin: 0; }
 .row-controls label { color: var(--cc-muted); font-size: 12px; }
