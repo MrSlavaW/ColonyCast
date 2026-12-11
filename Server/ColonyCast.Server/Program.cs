@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.FileProviders;
 using System.Security.Cryptography;
 using System.Text;
@@ -46,7 +47,9 @@ string jwtKey = Environment.GetEnvironmentVariable("COLONYCAST_JWT_KEY") ?? "dev
 string devKey = Environment.GetEnvironmentVariable("COLONYCAST_DEV_KEY") ?? "dev";
 string? extSecretB64 = Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_EXT_SECRET");
 
-var store = new ServerStore();
+string dbPath = Environment.GetEnvironmentVariable("COLONYCAST_DB_PATH")
+    ?? Path.Combine(Directory.GetCurrentDirectory(), "colonycast.db");
+var store = new ServerStore(dbPath);
 
 // ---- JWT helpers -----------------------------------------------------------
 
@@ -221,6 +224,7 @@ app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
     if (body.optionIndex < 0 || body.optionIndex >= poll.Options.Count) return Results.BadRequest(new { error = "optionIndex out of range" });
     poll.Vote(u.OpaqueId, body.optionIndex);
+    store.Channel(u.ChannelId).PersistVote(poll, u.OpaqueId, body.optionIndex);
     return Results.Ok(new { poll = PollView.From(poll) });
 });
 
@@ -426,7 +430,7 @@ public sealed class PollOption
 
 public sealed class Poll
 {
-    public Guid Id { get; } = Guid.NewGuid();
+    public Guid Id { get; set; } = Guid.NewGuid();
     public string Question { get; set; } = "";
     public List<PollOption> Options { get; } = new();
     public bool Open { get; set; } = true;
@@ -498,8 +502,97 @@ public sealed class ServerStore
     private readonly object _lock = new();
     private readonly Dictionary<string, ChannelState> _channels = new();
     private readonly Dictionary<string, string> _pairingSecrets = new(); // modSecret -> channelId
+    private readonly string _dbPath;
+
+    public ServerStore(string dbPath)
+    {
+        _dbPath = dbPath;
+        EnsureSchema();
+        // Rebuild the pairing-secret index from disk so mod secrets survive restarts.
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT channel_id, pairing_secret FROM channels WHERE pairing_secret IS NOT NULL";
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+        {
+            _pairingSecrets[reader.GetString(1)] = reader.GetString(0);
+        }
+    }
 
     public int ChannelCount { get { lock (_lock) return _channels.Count; } }
+
+    public SqliteConnection Open()
+    {
+        var conn = new SqliteConnection($"Data Source={_dbPath}");
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    private void EnsureSchema()
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            CREATE TABLE IF NOT EXISTS channels (
+                channel_id TEXT PRIMARY KEY,
+                pairing_secret TEXT,
+                silver_award_points INTEGER NOT NULL DEFAULT 10,
+                world_name TEXT
+            );
+            CREATE TABLE IF NOT EXISTS valid_commands (
+                channel_id TEXT NOT NULL, action_hash TEXT NOT NULL,
+                name TEXT, description TEXT, category TEXT, prefix TEXT,
+                should_show_amount INTEGER NOT NULL DEFAULT 0,
+                local_cooldown_ms INTEGER NOT NULL DEFAULT 0,
+                global_cooldown_ms INTEGER NOT NULL DEFAULT 0,
+                cost_silver_store INTEGER NOT NULL DEFAULT 0,
+                bit_store_sku TEXT,
+                PRIMARY KEY (channel_id, action_hash)
+            );
+            CREATE TABLE IF NOT EXISTS command_options (
+                channel_id TEXT NOT NULL, action_hash TEXT NOT NULL,
+                local_cooldown_ms INTEGER NOT NULL DEFAULT 0,
+                global_cooldown_ms INTEGER NOT NULL DEFAULT 0,
+                cost_silver_store INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (channel_id, action_hash)
+            );
+            CREATE TABLE IF NOT EXISTS balances (
+                channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
+                balance INTEGER NOT NULL DEFAULT 0,
+                last_accrual_utc TEXT,
+                PRIMARY KEY (channel_id, user_id)
+            );
+            CREATE TABLE IF NOT EXISTS command_queue (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                channel_id TEXT NOT NULL, action_hash TEXT NOT NULL,
+                amount INTEGER NOT NULL, bought_by TEXT
+            );
+            CREATE TABLE IF NOT EXISTS polls (
+                id TEXT PRIMARY KEY, channel_id TEXT NOT NULL,
+                question TEXT, open INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE IF NOT EXISTS poll_options (
+                poll_id TEXT NOT NULL, idx INTEGER NOT NULL,
+                label TEXT, action_hash TEXT,
+                PRIMARY KEY (poll_id, idx)
+            );
+            CREATE TABLE IF NOT EXISTS poll_votes (
+                poll_id TEXT NOT NULL, option_idx INTEGER NOT NULL, user_id TEXT NOT NULL,
+                PRIMARY KEY (poll_id, user_id)
+            );
+            CREATE TABLE IF NOT EXISTS last_results (
+                channel_id TEXT PRIMARY KEY, poll_id TEXT, question TEXT,
+                winner_label TEXT, winner_action_hash TEXT,
+                winner_votes INTEGER NOT NULL DEFAULT 0,
+                total_votes INTEGER NOT NULL DEFAULT 0,
+                enqueued INTEGER NOT NULL DEFAULT 0
+            );
+            """;
+        cmd.ExecuteNonQuery();
+    }
 
     public ChannelState Channel(string channelId)
     {
@@ -507,7 +600,7 @@ public sealed class ServerStore
         {
             if (!_channels.TryGetValue(channelId, out var ch))
             {
-                ch = new ChannelState(channelId);
+                ch = ChannelState.Load(_dbPath, channelId);
                 _channels[channelId] = ch;
             }
             return ch;
@@ -527,6 +620,9 @@ public sealed class ServerStore
                     .Replace("+", "").Replace("/", "").Replace("=", "");
             } while (_pairingSecrets.ContainsKey(created));
             _pairingSecrets[created] = channelId;
+            var chState = Channel(channelId);
+            chState.PairingSecret = created;
+            chState.PersistChannelRow();
             return created;
         }
     }
@@ -550,10 +646,230 @@ public sealed class ChannelState
     private readonly Dictionary<string, DateTime> _lastGlobalBuyUtc = new();
     private readonly Dictionary<string, DateTime> _lastLocalBuyUtc = new(); // key: userId|actionHash
 
-    public ChannelState(string channelId) => ChannelId = channelId;
+    private readonly string _dbPath;
+    private string? _worldName;
+    private int _silverAwardPoints = 10;
+    private bool _loading;
+
+    public ChannelState(string dbPath, string channelId)
+    {
+        _dbPath = dbPath;
+        ChannelId = channelId;
+    }
+
     public string ChannelId { get; }
-    public string? WorldName { get; set; }
-    public int SilverAwardPoints { get; set; } = 10;
+    public string? PairingSecret { get; set; }
+
+    public string? WorldName
+    {
+        get => _worldName;
+        set { _worldName = value; if (!_loading) PersistChannelRow(); }
+    }
+
+    public int SilverAwardPoints
+    {
+        get => _silverAwardPoints;
+        set { _silverAwardPoints = value; if (!_loading) PersistChannelRow(); }
+    }
+
+    private static SqliteConnection OpenDb(string path)
+    {
+        var conn = new SqliteConnection($"Data Source={path}");
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    public void PersistChannelRow()
+    {
+        lock (_lock)
+        {
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name)
+                VALUES ($cid, $secret, $silver, $world)
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    pairing_secret = excluded.pairing_secret,
+                    silver_award_points = excluded.silver_award_points,
+                    world_name = excluded.world_name
+                """;
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$secret", (object?)PairingSecret ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$silver", _silverAwardPoints);
+            cmd.Parameters.AddWithValue("$world", (object?)_worldName ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
+    public static ChannelState Load(string dbPath, string channelId)
+    {
+        var ch = new ChannelState(dbPath, channelId) { _loading = true };
+        using var conn = OpenDb(dbPath);
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name FROM channels WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            if (r.Read())
+            {
+                ch.PairingSecret = r.IsDBNull(0) ? null : r.GetString(0);
+                ch._silverAwardPoints = r.GetInt32(1);
+                ch._worldName = r.IsDBNull(2) ? null : r.GetString(2);
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT action_hash, name, description, category, prefix, should_show_amount, local_cooldown_ms, global_cooldown_ms, cost_silver_store, bit_store_sku FROM valid_commands WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var dto = new ValidCommandDto
+                {
+                    actionHash = r.GetString(0),
+                    name = r.IsDBNull(1) ? null : r.GetString(1),
+                    description = r.IsDBNull(2) ? null : r.GetString(2),
+                    category = r.IsDBNull(3) ? null : r.GetString(3),
+                    prefix = r.IsDBNull(4) ? null : r.GetString(4),
+                    shouldShowAmount = r.GetInt32(5) != 0,
+                    localCooldownMs = r.GetInt32(6),
+                    globalCooldownMs = r.GetInt32(7),
+                    costSilverStore = r.GetInt32(8),
+                    bitStoreSKU = r.IsDBNull(9) ? null : r.GetString(9)
+                };
+                ch._valid[dto.actionHash!] = dto;
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store FROM command_options WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                ch._options[r.GetString(0)] = new CommandOptionDto
+                {
+                    actionHash = r.GetString(0),
+                    localCooldownMs = r.GetInt32(1),
+                    globalCooldownMs = r.GetInt32(2),
+                    costSilverStore = r.GetInt32(3)
+                };
+            }
+        }
+        foreach (var (hash, dto) in ch._valid)
+        {
+            ch._options.TryAdd(hash, new CommandOptionDto
+            {
+                actionHash = hash,
+                localCooldownMs = dto.localCooldownMs,
+                globalCooldownMs = dto.globalCooldownMs,
+                costSilverStore = dto.costSilverStore
+            });
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT user_id, balance, last_accrual_utc FROM balances WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                ch._balances[r.GetString(0)] = r.GetInt64(1);
+                if (!r.IsDBNull(2) && DateTime.TryParse(r.GetString(2), out var ts))
+                    ch._lastAccrualUtc[r.GetString(0)] = ts.ToUniversalTime();
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT action_hash, amount, bought_by FROM command_queue WHERE channel_id = $cid ORDER BY seq";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                ch._queue.Enqueue(new CommandDto
+                {
+                    actionHash = r.GetString(0),
+                    amount = r.GetInt32(1),
+                    boughtBy = r.IsDBNull(2) ? null : r.GetString(2)
+                });
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT id, question, open FROM polls WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                var poll = new Poll
+                {
+                    Id = Guid.TryParse(r.GetString(0), out var pid) ? pid : Guid.NewGuid(),
+                    Question = r.IsDBNull(1) ? "" : r.GetString(1),
+                    Open = r.GetInt32(2) != 0
+                };
+                ch._polls.Add(poll);
+            }
+        }
+        for (int i = 0; i < ch._polls.Count; i++)
+        {
+            var poll = ch._polls[i];
+            string pollId = poll.Id.ToString();
+            using var ocmd = conn.CreateCommand();
+            ocmd.CommandText = "SELECT label, action_hash FROM poll_options WHERE poll_id = $pid ORDER BY idx";
+            ocmd.Parameters.AddWithValue("$pid", pollId);
+            using var orr = ocmd.ExecuteReader();
+            while (orr.Read())
+            {
+                poll.Options.Add(new PollOption
+                {
+                    Label = orr.IsDBNull(0) ? "" : orr.GetString(0),
+                    ActionHash = orr.IsDBNull(1) ? "" : orr.GetString(1)
+                });
+            }
+            using var vcmd = conn.CreateCommand();
+            vcmd.CommandText = "SELECT option_idx, user_id FROM poll_votes WHERE poll_id = $pid";
+            vcmd.Parameters.AddWithValue("$pid", pollId);
+            using var vrr = vcmd.ExecuteReader();
+            while (vrr.Read())
+            {
+                int idx = vrr.GetInt32(0);
+                if (idx >= 0 && idx < poll.Options.Count) poll.Options[idx].Voters.Add(vrr.GetString(1));
+            }
+        }
+
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued FROM last_results WHERE channel_id = $cid";
+            cmd.Parameters.AddWithValue("$cid", channelId);
+            using var r = cmd.ExecuteReader();
+            if (r.Read())
+            {
+                var last = ch._polls.LastOrDefault(p => !p.Open);
+                ch.LastResult = new PollResultView
+                {
+                    pollId = Guid.TryParse(r.IsDBNull(0) ? null : r.GetString(0), out var g) ? g : Guid.Empty,
+                    question = r.IsDBNull(1) ? null : r.GetString(1),
+                    winnerLabel = r.IsDBNull(2) ? null : r.GetString(2),
+                    winnerActionHash = r.IsDBNull(3) ? null : r.GetString(3),
+                    winnerVotes = r.GetInt32(4),
+                    totalVotes = r.GetInt32(5),
+                    enqueued = r.GetInt32(6) != 0
+                };
+                _ = last;
+            }
+        }
+
+        ch._loading = false;
+        return ch;
+    }
     public PollResultView? LastResult { get; private set; }
     public int QueueCount { get { lock (_lock) return _queue.Count; } }
     public int ValidCount { get { lock (_lock) return _valid.Count; } }
@@ -574,7 +890,55 @@ public sealed class ChannelState
                     costSilverStore = c.costSilverStore
                 });
             }
+            PersistRegister(commands);
         }
+    }
+
+    private void PersistRegister(IEnumerable<ValidCommandDto> commands)
+    {
+        using var conn = OpenDb(_dbPath);
+        using var tx = conn.BeginTransaction();
+        foreach (var c in commands)
+        {
+            if (string.IsNullOrEmpty(c.actionHash)) continue;
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = """
+                INSERT INTO valid_commands (channel_id, action_hash, name, description, category, prefix, should_show_amount, local_cooldown_ms, global_cooldown_ms, cost_silver_store, bit_store_sku)
+                VALUES ($cid, $hash, $name, $desc, $cat, $prefix, $show, $local, $global, $cost, $sku)
+                ON CONFLICT(channel_id, action_hash) DO UPDATE SET
+                    name=excluded.name, description=excluded.description, category=excluded.category,
+                    prefix=excluded.prefix, should_show_amount=excluded.should_show_amount,
+                    local_cooldown_ms=excluded.local_cooldown_ms, global_cooldown_ms=excluded.global_cooldown_ms,
+                    cost_silver_store=excluded.cost_silver_store, bit_store_sku=excluded.bit_store_sku
+                """;
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$hash", c.actionHash);
+            cmd.Parameters.AddWithValue("$name", (object?)c.name ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$desc", (object?)c.description ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$cat", (object?)c.category ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$prefix", (object?)c.prefix ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$show", c.shouldShowAmount ? 1 : 0);
+            cmd.Parameters.AddWithValue("$local", c.localCooldownMs);
+            cmd.Parameters.AddWithValue("$global", c.globalCooldownMs);
+            cmd.Parameters.AddWithValue("$cost", c.costSilverStore);
+            cmd.Parameters.AddWithValue("$sku", (object?)c.bitStoreSKU ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
+
+            using var ocmd = conn.CreateCommand();
+            ocmd.Transaction = tx;
+            ocmd.CommandText = """
+                INSERT OR IGNORE INTO command_options (channel_id, action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store)
+                VALUES ($cid, $hash, $local, $global, $cost)
+                """;
+            ocmd.Parameters.AddWithValue("$cid", ChannelId);
+            ocmd.Parameters.AddWithValue("$hash", c.actionHash);
+            ocmd.Parameters.AddWithValue("$local", c.localCooldownMs);
+            ocmd.Parameters.AddWithValue("$global", c.globalCooldownMs);
+            ocmd.Parameters.AddWithValue("$cost", c.costSilverStore);
+            ocmd.ExecuteNonQuery();
+        }
+        tx.Commit();
     }
 
     public List<object> Catalogue()
@@ -596,6 +960,29 @@ public sealed class ChannelState
         {
             foreach (var o in options)
                 if (!string.IsNullOrEmpty(o.actionHash)) _options[o.actionHash!] = o;
+            using var conn = OpenDb(_dbPath);
+            using var tx = conn.BeginTransaction();
+            foreach (var o in options)
+            {
+                if (string.IsNullOrEmpty(o.actionHash)) continue;
+                using var cmd = conn.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = """
+                    INSERT INTO command_options (channel_id, action_hash, local_cooldown_ms, global_cooldown_ms, cost_silver_store)
+                    VALUES ($cid, $hash, $local, $global, $cost)
+                    ON CONFLICT(channel_id, action_hash) DO UPDATE SET
+                        local_cooldown_ms=excluded.local_cooldown_ms,
+                        global_cooldown_ms=excluded.global_cooldown_ms,
+                        cost_silver_store=excluded.cost_silver_store
+                    """;
+                cmd.Parameters.AddWithValue("$cid", ChannelId);
+                cmd.Parameters.AddWithValue("$hash", o.actionHash);
+                cmd.Parameters.AddWithValue("$local", o.localCooldownMs);
+                cmd.Parameters.AddWithValue("$global", o.globalCooldownMs);
+                cmd.Parameters.AddWithValue("$cost", o.costSilverStore);
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
     }
 
@@ -609,7 +996,22 @@ public sealed class ChannelState
         }
     }
 
-    public void Enqueue(CommandDto command) { lock (_lock) _queue.Enqueue(command); }
+    public void Enqueue(CommandDto command)
+    {
+        lock (_lock)
+        {
+            _queue.Enqueue(command);
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO command_queue (channel_id, action_hash, amount, bought_by) VALUES ($cid, $hash, $amount, $by)";
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$hash", command.actionHash ?? "");
+            cmd.Parameters.AddWithValue("$amount", command.amount);
+            cmd.Parameters.AddWithValue("$by", (object?)command.boughtBy ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
+        }
+    }
+
     public List<CommandDto> PeekQueue() { lock (_lock) return _queue.ToList(); }
 
     public void AckQueue(int count)
@@ -617,6 +1019,15 @@ public sealed class ChannelState
         lock (_lock)
         {
             for (int i = 0; i < count && _queue.Count > 0; i++) _queue.Dequeue();
+            if (count > 0)
+            {
+                using var conn = OpenDb(_dbPath);
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "DELETE FROM command_queue WHERE seq IN (SELECT seq FROM command_queue WHERE channel_id = $cid ORDER BY seq LIMIT $n)";
+                cmd.Parameters.AddWithValue("$cid", ChannelId);
+                cmd.Parameters.AddWithValue("$n", count);
+                cmd.ExecuteNonQuery();
+            }
         }
     }
 
@@ -630,6 +1041,7 @@ public sealed class ChannelState
             if (!_lastAccrualUtc.TryGetValue(userId, out var last))
             {
                 _lastAccrualUtc[userId] = now;
+                PersistBalance(userId);
                 return _balances.GetValueOrDefault(userId);
             }
             long wholePeriods = (long)((now - last).TotalMinutes / 2);
@@ -638,6 +1050,7 @@ public sealed class ChannelState
                 long award = wholePeriods * SilverAwardPoints;
                 _balances[userId] = _balances.GetValueOrDefault(userId) + award;
                 _lastAccrualUtc[userId] = last.AddMinutes(wholePeriods * 2);
+                PersistBalance(userId);
             }
             return _balances.GetValueOrDefault(userId);
         }
@@ -649,7 +1062,25 @@ public sealed class ChannelState
         {
             _balances[userId] = _balances.GetValueOrDefault(userId) + amount;
             _lastAccrualUtc.TryAdd(userId, DateTime.UtcNow);
+            PersistBalance(userId);
         }
+    }
+
+    private void PersistBalance(string userId)
+    {
+        using var conn = OpenDb(_dbPath);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO balances (channel_id, user_id, balance, last_accrual_utc)
+            VALUES ($cid, $uid, $bal, $last)
+            ON CONFLICT(channel_id, user_id) DO UPDATE SET
+                balance = excluded.balance, last_accrual_utc = excluded.last_accrual_utc
+            """;
+        cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$uid", userId);
+        cmd.Parameters.AddWithValue("$bal", _balances.GetValueOrDefault(userId));
+        cmd.Parameters.AddWithValue("$last", _lastAccrualUtc.TryGetValue(userId, out var t) ? t.ToString("o") : (object)DBNull.Value);
+        cmd.ExecuteNonQuery();
     }
 
     public List<object> StoreItems(string query, int limit)
@@ -704,9 +1135,10 @@ public sealed class ChannelState
 
             long newBalance = balance - cost;
             _balances[userId] = newBalance;
+            PersistBalance(userId);
             _lastGlobalBuyUtc[actionHash] = now;
             _lastLocalBuyUtc[localKey] = now;
-            _queue.Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = userId });
+            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = userId }); // persisted enqueue
             return BuyResult.Success(newBalance);
         }
     }
@@ -726,11 +1158,67 @@ public sealed class ChannelState
         {
             foreach (var p in _polls) p.Open = false; // one open poll per channel
             _polls.Add(poll);
+            using var conn = OpenDb(_dbPath);
+            using var tx = conn.BeginTransaction();
+            using (var closeCmd = conn.CreateCommand())
+            {
+                closeCmd.Transaction = tx;
+                closeCmd.CommandText = "UPDATE polls SET open = 0 WHERE channel_id = $cid AND id != $pid";
+                closeCmd.Parameters.AddWithValue("$cid", ChannelId);
+                closeCmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+                closeCmd.ExecuteNonQuery();
+            }
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open) VALUES ($id, $cid, $q, 1)";
+                cmd.Parameters.AddWithValue("$id", poll.Id.ToString());
+                cmd.Parameters.AddWithValue("$cid", ChannelId);
+                cmd.Parameters.AddWithValue("$q", poll.Question);
+                cmd.ExecuteNonQuery();
+            }
+            for (int i = 0; i < poll.Options.Count; i++)
+            {
+                using var ocmd = conn.CreateCommand();
+                ocmd.Transaction = tx;
+                ocmd.CommandText = "INSERT INTO poll_options (poll_id, idx, label, action_hash) VALUES ($pid, $idx, $label, $hash)";
+                ocmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+                ocmd.Parameters.AddWithValue("$idx", i);
+                ocmd.Parameters.AddWithValue("$label", poll.Options[i].Label);
+                ocmd.Parameters.AddWithValue("$hash", poll.Options[i].ActionHash);
+                ocmd.ExecuteNonQuery();
+            }
+            tx.Commit();
         }
         return poll;
     }
 
     public Poll? FindPoll(Guid id) { lock (_lock) return _polls.FirstOrDefault(p => p.Id == id); }
+
+    public void PersistVote(Poll poll, string userId, int optionIndex)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenDb(_dbPath);
+            using var tx = conn.BeginTransaction();
+            using (var del = conn.CreateCommand())
+            {
+                del.Transaction = tx;
+                del.CommandText = "DELETE FROM poll_votes WHERE poll_id = $pid AND user_id = $uid";
+                del.Parameters.AddWithValue("$pid", poll.Id.ToString());
+                del.Parameters.AddWithValue("$uid", userId);
+                del.ExecuteNonQuery();
+            }
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = "INSERT INTO poll_votes (poll_id, option_idx, user_id) VALUES ($pid, $idx, $uid)";
+            cmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+            cmd.Parameters.AddWithValue("$idx", optionIndex);
+            cmd.Parameters.AddWithValue("$uid", userId);
+            cmd.ExecuteNonQuery();
+            tx.Commit();
+        }
+    }
     public PollView? CurrentPoll()
     {
         lock (_lock)
@@ -766,6 +1254,38 @@ public sealed class ChannelState
             result.enqueued = true;
         }
         lock (_lock) LastResult = result;
+        using (var conn = OpenDb(_dbPath))
+        {
+            using var tx = conn.BeginTransaction();
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.Transaction = tx;
+                cmd.CommandText = "UPDATE polls SET open = 0 WHERE id = $pid";
+                cmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+                cmd.ExecuteNonQuery();
+            }
+            using var rcmd = conn.CreateCommand();
+            rcmd.Transaction = tx;
+            rcmd.CommandText = """
+                INSERT INTO last_results (channel_id, poll_id, question, winner_label, winner_action_hash, winner_votes, total_votes, enqueued)
+                VALUES ($cid, $pid, $q, $label, $hash, $wv, $tv, $enq)
+                ON CONFLICT(channel_id) DO UPDATE SET
+                    poll_id=excluded.poll_id, question=excluded.question,
+                    winner_label=excluded.winner_label, winner_action_hash=excluded.winner_action_hash,
+                    winner_votes=excluded.winner_votes, total_votes=excluded.total_votes,
+                    enqueued=excluded.enqueued
+                """;
+            rcmd.Parameters.AddWithValue("$cid", ChannelId);
+            rcmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+            rcmd.Parameters.AddWithValue("$q", (object?)result.question ?? DBNull.Value);
+            rcmd.Parameters.AddWithValue("$label", (object?)result.winnerLabel ?? DBNull.Value);
+            rcmd.Parameters.AddWithValue("$hash", (object?)result.winnerActionHash ?? DBNull.Value);
+            rcmd.Parameters.AddWithValue("$wv", result.winnerVotes);
+            rcmd.Parameters.AddWithValue("$tv", result.totalVotes);
+            rcmd.Parameters.AddWithValue("$enq", result.enqueued ? 1 : 0);
+            rcmd.ExecuteNonQuery();
+            tx.Commit();
+        }
         return result;
     }
 }

@@ -276,3 +276,7 @@ ReferenceData/
 Server/**/bin/
 Server/**/obj/
 
+
+# ColonyCast dev server database
+colonycast.db*
+
