@@ -46,8 +46,12 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
     return;
   }
 
-  Twitch.ext.onAuthorize(function (auth) {
-    console.log('[ColonyCast] onAuthorize fired, channelId:', auth.channelId);
+  // Current Extension Helper API name is onAuthorized (older helper used onAuthorize).
+  var registerAuth = (Twitch.ext.onAuthorized || Twitch.ext.onAuthorize || function () {
+    setStatus('Extension Helper has no onAuthorized/onAuthorize callback.', false);
+  }).bind(Twitch.ext);
+  registerAuth(function (auth) {
+    console.log('[ColonyCast] onAuthorized fired, channelId:', auth.channelId);
     state.token = auth.token;
     state.channelId = auth.channelId;
     state.ready = true;
@@ -57,7 +61,7 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
 
   setTimeout(function () {
     if (!state.ready) {
-      setStatus('Twitch authorization timed out: Extension Helper never called onAuthorize. Open DevTools Console on this page for details.', false);
+      setStatus('Twitch authorization timed out: Extension Helper never called onAuthorized. Open DevTools Console on this page for details.', false);
     }
   }, 6000);
 
