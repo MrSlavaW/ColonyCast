@@ -38,7 +38,13 @@ if (extensionRoot != null && Directory.Exists(extensionRoot))
 {
     app.UseStaticFiles(new StaticFileOptions
     {
-        FileProvider = new PhysicalFileProvider(Path.GetFullPath(extensionRoot))
+        FileProvider = new PhysicalFileProvider(Path.GetFullPath(extensionRoot)),
+        // Extension pages must never be served stale from browser/supervisor caches.
+        OnPrepareResponse = ctx =>
+        {
+            ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+            ctx.Context.Response.Headers.Pragma = "no-cache";
+        }
     });
 }
 
