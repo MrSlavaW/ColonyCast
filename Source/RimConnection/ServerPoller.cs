@@ -40,25 +40,44 @@ namespace RimConnection
 
             if (commandQueue.TryDequeue(out Command command))
             {
-                IAction action = ActionList.actionLookup[command.actionHash];
-                action.Execute(command.amount, command.boughtBy);
+                // Unknown hash (mod list changed / stale command): drop it instead of crashing the tick.
+                if (ActionList.actionLookup == null || !ActionList.actionLookup.TryGetValue(command.actionHash, out IAction action))
+                {
+                    Log.Warning($"RimConnect: dropping command with unknown actionHash '{command.actionHash}' (amount={command.amount}, boughtBy={command.boughtBy}).");
+                    return;
+                }
+                try
+                {
+                    action.Execute(command.amount, command.boughtBy);
+                }
+                catch (Exception e)
+                {
+                    // Isolate a failing action: log and keep processing the queue.
+                    Log.Error($"RimConnect: action '{action.Name}' ({command.actionHash}) failed (amount={command.amount}, boughtBy={command.boughtBy}): {e}");
+                }
                 Find.TickManager.slower.SignalForceNormalSpeedShort();
             }
         }
 
         public static async void ServerChecker()
         {
-            await Task.Run(() =>
-                {
-                    List<Command> commands = RimConnectAPI.GetCommands();
-
-                    foreach (Command command in commands)
+            try
+            {
+                await Task.Run(() =>
                     {
-                        addCommandToQueue(command);
-                    }
-                });
+                        List<Command> commands = RimConnectAPI.GetCommands();
 
-            return;
+                        foreach (Command command in commands)
+                        {
+                            addCommandToQueue(command);
+                        }
+                    });
+            }
+            catch (Exception e)
+            {
+                // Never let a failed poll escape as an unhandled async-void exception.
+                Log.Warning($"RimConnect: command poll failed: {e.Message}");
+            }
         }
 
         [SyncMethod]

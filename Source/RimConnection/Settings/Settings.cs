@@ -18,6 +18,7 @@ namespace RimConnection
 #endif
 
         public static string secret = "";
+        public static string serverUrl = BASE_URL;
         public static string token = "";
         public static bool initialiseSuccessful = false;
 
@@ -32,6 +33,7 @@ namespace RimConnection
             base.ExposeData();
 
             Scribe_Values.Look<string>(ref secret, "secret", "", true);
+            Scribe_Values.Look<string>(ref serverUrl, "serverUrl", BASE_URL, true);
             Scribe_Values.Look(ref silverAwardPoints, "silverAwardPoints");
 
         }
@@ -109,7 +111,20 @@ namespace RimConnection
 
             GUI.EndGroup();
 
-            Rect loyaltyStoreHeader = new Rect(0, secretGroup.y + secretGroup.height + 10f, rect.width, 64f);
+            Rect urlGroup = new Rect(0, secretGroup.y + secretGroup.height + 10f, rect.width, 24f);
+            GUI.BeginGroup(urlGroup);
+            Rect urlLabel = new Rect(0, 0, defaultWidth, 24f);
+            Widgets.Label(urlLabel, "Server URL:");
+            urlLabel.x += urlLabel.width + WidgetRow.LabelGap;
+            string newUrl = Widgets.TextField(urlLabel, serverUrl);
+            if (newUrl != serverUrl)
+            {
+                serverUrl = newUrl;
+                RimConnectAPI.ChangeBaseURL(serverUrl);
+            }
+            GUI.EndGroup();
+
+            Rect loyaltyStoreHeader = new Rect(0, urlGroup.y + urlGroup.height + 10f, rect.width, 64f);
             Widgets.Label(loyaltyStoreHeader, "<size=32>Loyalty Settings</size>");
 
             Rect itemStoreGroup = new Rect(0, loyaltyStoreHeader.y + loyaltyStoreHeader.height + 10f, rect.width, 24f);

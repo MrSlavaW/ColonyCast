@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Manifest>
-  <identifier>RimConnect</identifier>
-  <version>1.7.0</version>
+  <identifier>RimConnectFork</identifier>
+  <version>0.1.0</version>
   <loadAfter>
     <li>Ludeon.RimWorld</li>
     <li>Ludeon.RimWorld.Royalty</li>
@@ -14,4 +14,5 @@
   </loadAfter>
   <manifestUri>https://raw.githubusercontent.com/Better-Scenes/RimConnect-mod/master/Source/RimConnection/About/Manifest.xml</manifestUri>
   <downloadUri>https://github.com/Better-Scenes/RimConnect-mod/releases</downloadUri>
+  <!-- Note: manifest/download URIs still point to upstream until the fork is published. -->
 </Manifest>

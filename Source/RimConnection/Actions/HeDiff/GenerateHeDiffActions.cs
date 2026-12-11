@@ -18,7 +18,10 @@ namespace RimConnection
             return sets
                 .SelectMany(set => set?.hediffGivers ?? Enumerable.Empty<HediffGiver>())
                 .Where(g => g?.hediff != null)
-                .Select(g => (IAction)new HeDiffAction(g.hediff))
+                // The same hediff can appear in several giver sets (e.g. hypothermia);
+                // emit it once so generated actions have unique hashes.
+                .GroupBy(g => g.hediff.defName)
+                .Select(group => (IAction)new HeDiffAction(group.First().hediff))
                 .ToList();
         }
     }

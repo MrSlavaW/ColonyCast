@@ -39,16 +39,34 @@ namespace RimConnection
             actionLookup = new Dictionary<string, IAction>();
             GenerateActionList();
 
-            actionList.ForEach((action) =>
+            var uniqueActions = new List<IAction>();
+            var duplicateNames = new List<string>();
+            foreach (var action in actionList)
             {
+                string hash;
                 try
                 {
-                    actionLookup.Add(action.GenerateActionHash(), action);
-                } catch (Exception e)
-                {
-                    Log.Message($"{action.ActionHash} {action.Name} - {e.Message}");
+                    hash = action.GenerateActionHash();
                 }
-            });
+                catch (Exception e)
+                {
+                    Log.Warning($"RimConnect: skipping action '{action.Name}' (hash generation failed): {e.Message}");
+                    continue;
+                }
+                if (actionLookup.ContainsKey(hash))
+                {
+                    duplicateNames.Add(action.Name);
+                    continue;
+                }
+                actionLookup.Add(hash, action);
+                uniqueActions.Add(action);
+            }
+            // Keep actionList in sync with the lookup so the server only receives unique commands.
+            actionList = uniqueActions;
+            if (duplicateNames.Count > 0)
+            {
+                Log.Warning($"RimConnect: skipped {duplicateNames.Count} duplicate action(s) with colliding hashes: {string.Join(", ", duplicateNames.Distinct().Take(10))}");
+            }
 
             return actionLookup;
         }

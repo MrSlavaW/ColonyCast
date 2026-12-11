@@ -1,5 +1,4 @@
-﻿using RestSharp;
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -22,6 +21,7 @@ namespace RimConnection
             try
             {
                 Log.Message("Initialising Server");
+                Log.Message($"RimConnectFork: serverUrl='{RimConnectSettings.serverUrl}', secretLoaded={RimConnectSettings.secret?.Length ?? 0} chars");
 
                 var authed = RimConnectAPI.AuthSecret(RimConnectSettings.secret, out string Token);
                 if (!authed)

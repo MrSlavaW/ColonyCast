@@ -262,3 +262,17 @@ __pycache__/
 
 Assemblies/
 ReferenceData/
+# --- RimConnect Fork: build-generated mod root (source of truth is Source/RimConnection) ---
+/About/
+/Defs/
+/Languages/
+/LoadFolders.xml
+
+# Agent artifacts
+.agents/
+.agent/
+
+# Server build output
+Server/**/bin/
+Server/**/obj/
+

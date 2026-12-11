@@ -1,71 +1,140 @@
-using System.Collections.Generic;
-using Verse;
-using RestSharp;
 using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Threading.Tasks;
+using Verse;
 using RimConnection.API;
+using RimConnection.Settings;
 
 namespace RimConnection
 {
-
+    // HTTP transport for the RimConnect backend contract.
+    // Replaces the legacy RestSharp 106 client with HttpClient + System.Text.Json.
+    // All public signatures are kept identical to the upstream mod; behaviour on
+    // transport failure changed: methods log a (throttled) warning and return an
+    // empty/default result instead of throwing into the game loop (fixes the
+    // "poll logs two errors while the server is unreachable" bug, upstream #61).
     public static class RimConnectAPI
     {
-        private static string BASE_URL;
-        private static RestClient client;
-
-        static RimConnectAPI()
+        private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
         {
-            BASE_URL = RimConnectSettings.BASE_URL;
-            client = new RestClient(BASE_URL);
+            IncludeFields = true,
+            PropertyNameCaseInsensitive = true
+        };
+
+        private static HttpClient client;
+        private static string baseUrl;
+        private static DateTime lastPollWarningUtc = DateTime.MinValue;
+
+        private static string CurrentBaseUrl()
+        {
+            string url = RimConnectSettings.serverUrl;
+            if (string.IsNullOrEmpty(url)) url = RimConnectSettings.BASE_URL;
+            if (!url.EndsWith("/")) url += "/";
+            return url;
         }
 
-        public static void ChangeBaseURL(string baseUrl)
+        private static HttpClient Client()
         {
-            client = new RestClient(baseUrl);
-            Log.Warning("RimConnectAPI baseurl changed to " + baseUrl);
+            string url = CurrentBaseUrl();
+            if (client == null || baseUrl != url)
+            {
+                client?.Dispose();
+                client = new HttpClient { BaseAddress = new Uri(url), Timeout = TimeSpan.FromSeconds(20) };
+                baseUrl = url;
+            }
+            return client;
+        }
+
+        public static void ChangeBaseURL(string newBaseUrl)
+        {
+            RimConnectSettings.serverUrl = newBaseUrl;
+            client?.Dispose();
+            client = null;
+            Log.Warning("RimConnectAPI baseurl changed to " + newBaseUrl);
+        }
+
+        private static StringContent JsonBody(object payload)
+        {
+            return new StringContent(JsonSerializer.Serialize(payload, JsonOptions), Encoding.UTF8, "application/json");
+        }
+
+        private static HttpRequestMessage AuthedRequest(HttpMethod method, string path)
+        {
+            var request = new HttpRequestMessage(method, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RimConnectSettings.token);
+            return request;
+        }
+
+        private static void WarnPollFailed(string what, Exception ex = null)
+        {
+            if (DateTime.UtcNow - lastPollWarningUtc < TimeSpan.FromMinutes(5)) return;
+            lastPollWarningUtc = DateTime.UtcNow;
+            Log.Warning($"RimConnect: {what} failed{(ex != null ? ": " + ex.Message : "")}. Will retry on the next poll.");
+        }
+
+        private static async Task<T> SendJsonAsync<T>(HttpRequestMessage request) where T : class
+        {
+            using (var response = await Client().SendAsync(request).ConfigureAwait(false))
+            {
+                if (!response.IsSuccessStatusCode) return null;
+                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(body)) return null;
+                return JsonSerializer.Deserialize<T>(body, JsonOptions);
+            }
+        }
+
+        private static async Task<bool> SendAsync(HttpRequestMessage request)
+        {
+            using (var response = await Client().SendAsync(request).ConfigureAwait(false))
+            {
+                return response.IsSuccessStatusCode;
+            }
+        }
+
+        // Synchronous wrappers: the game calls these from the main thread / static init.
+        private static T Run<T>(Func<Task<T>> work)
+        {
+            try { return work().GetAwaiter().GetResult(); }
+            catch (Exception e) { Log.Warning("RimConnectAPI request failed: " + e.Message); return default(T); }
+        }
+
+        private static bool Run(Func<Task<bool>> work)
+        {
+            try { return work().GetAwaiter().GetResult(); }
+            catch (Exception e) { Log.Warning("RimConnectAPI request failed: " + e.Message); return false; }
         }
 
         public static bool AuthSecret(string secret, out string response)
         {
-            // Get a new JWT from the server based on the secret
-            var authModRequest = new RestRequest("auth/mod", Method.POST);
-            authModRequest.AddHeader("Content-Type", "application/json")
-                          .AddJsonBody(new AuthMod());
-
-            var authModResponse = client.Execute<AuthModResponse>(authModRequest);
-
-            // If the request failed, throw and post a message
-            if (authModResponse.StatusCode != System.Net.HttpStatusCode.OK)
+            string capturedToken = null;
+            bool ok = Run(async () =>
+            {
+                var payload = new AuthMod();
+                payload.secret = secret;
+                using (var request = new HttpRequestMessage(HttpMethod.Post, "auth/mod"))
+                {
+                    request.Content = JsonBody(payload);
+                    var data = await SendJsonAsync<AuthModResponse>(request).ConfigureAwait(false);
+                    if (data == null || string.IsNullOrEmpty(data.token)) return false;
+                    capturedToken = data.token;
+                    return true;
+                }
+            });
+            response = capturedToken;
+            if (!ok)
             {
                 RimConnectSettings.initialiseSuccessful = false;
-                if(BASE_URL.Contains("localhost"))
-                {
-                    Log.Warning("The developer is an idiot, and you need to tell him that he left localhost in the settings");
-                    response = null;
-                    return false;
-                }
-
-                Log.Warning("Failed to connect. Is your secret correct?");
-                if(secret.Length > 5)
-                {
-                    Log.Warning($"Final 5 characters of secret: {secret.Substring(secret.Length - 5)}");
-                }
-                Log.Warning($"URL from Settings:  {BASE_URL}");
-                Log.Warning($"URL from client: {client.BaseUrl}");
-                Log.Warning($"Response URI:  {authModResponse.ResponseUri}");
-                Log.Warning($"HTTP status code: {authModResponse.StatusCode}");
-                Log.Warning($"Error message: {authModResponse.ErrorMessage}");
-                if(authModResponse.ErrorException != null)
-                {
-                    Log.Warning($"Error exception message: {authModResponse.ErrorException.Message}");
-                    Log.Warning(authModResponse.ErrorException.StackTrace);
-                }
-
+                Log.Warning("Failed to connect to RimConnect server. Is the server URL and secret correct?");
+                Log.Warning($"URL from Settings: {CurrentBaseUrl()}");
                 response = null;
                 return false;
             }
-
             Log.Message("Successfully authenticated with server!");
-            response = authModResponse.Data.token;
             return true;
         }
 
@@ -73,7 +142,8 @@ namespace RimConnection
         {
             try
             {
-                while(commandPayloadGenerator.isThereAnotherChunk())
+                bool allOk = true;
+                while (commandPayloadGenerator.isThereAnotherChunk())
                 {
                     ValidCommandListPostPayload payloadChunk = commandPayloadGenerator.getNextChunk();
                     foreach (var command in payloadChunk.validCommands)
@@ -84,35 +154,33 @@ namespace RimConnection
                             Log.Warning($"Description missing for {command.name}");
                         }
                     }
-                    var validCommandRequest = new RestRequest("command/valid", Method.POST);
-                    validCommandRequest.AddHeader("Content-Type", "application/json")
-                           .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}")
-                           .AddJsonBody(payloadChunk);
-
-                    var validCommandResponse = client.Execute<ValidCommandPostResponse>(validCommandRequest);
-
-                    if (validCommandResponse.StatusCode != System.Net.HttpStatusCode.OK)
+                    bool chunkOk = Run(async () =>
+                    {
+                        using (var request = AuthedRequest(HttpMethod.Post, "command/valid"))
+                        {
+                            request.Content = JsonBody(payloadChunk);
+                            return await SendAsync(request).ConfigureAwait(false);
+                        }
+                    });
+                    if (!chunkOk)
                     {
                         RimConnectSettings.initialiseSuccessful = false;
-                        string commandDetails = validCommandResponse.Content ?? "Payload chunk is null";
-                        Log.Error($"Failed to provide valid commands to server. Response Details: {commandDetails}");
-                        return;
+                        Log.Error("Failed to provide valid commands to server.");
+                        allOk = false;
+                        break;
                     }
                 }
+                if (!allOk) return;
 
-
-                // Then go and fetch the commands from the server seperately
-                var commands = GetValidCommands();
-
+                var options = GetValidCommands();
                 RimConnectSettings.initialiseSuccessful = true;
 
                 CommandOptionList commandOptionList = new CommandOptionList();
-                commandOptionList.commandOptions = GetValidCommands();
-
-                Settings.CommandOptionListController.commandOptionList = commandOptionList;
+                commandOptionList.commandOptions = options;
+                CommandOptionListController.commandOptionList = commandOptionList;
                 Log.Message($"Provided a total of {commandOptionList.commandOptions.Count} valid commands to the server");
             }
-            catch(Exception e)
+            catch (Exception e)
             {
                 Log.Error($"Failed to provide valid commands to server. {e.Message}");
             }
@@ -120,150 +188,115 @@ namespace RimConnection
 
         public static void PostUpdatedCommandOptions(CommandOptionList updatedCommandOptionList)
         {
-            // Send Updated CommandOption Settings
-            try
+            bool ok = Run(async () =>
             {
-                // Go and push all the valid commands to the server
-                var commandOptionRequest = new RestRequest("command/options", Method.POST);
-                commandOptionRequest.AddHeader("Content-Type", "application/json")
-                       .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}")
-                       .AddJsonBody(updatedCommandOptionList);
-                var validCommandResponse = client.Execute(commandOptionRequest);
-                if (validCommandResponse.StatusCode != System.Net.HttpStatusCode.OK)
+                using (var request = AuthedRequest(HttpMethod.Post, "command/options"))
                 {
-                    Log.Error($"Failed to update command options to server. {validCommandResponse.StatusCode}");
+                    request.Content = JsonBody(updatedCommandOptionList);
+                    return await SendAsync(request).ConfigureAwait(false);
                 }
-                else
-                {
-                    Log.Message("Updated command options to server");
-                }
-            }
-            catch (Exception e)
-            {
-                Log.Error($"Failed to update command options to server. {e.Message}");
-            }
+            });
+            Log.Message(ok ? "Updated command options to server" : "Failed to update command options to server");
         }
 
-        public static  List<CommandOption> GetValidCommands()
+        public static List<CommandOption> GetValidCommands()
         {
-            var baseRequest = new RestRequest("command/valid");
-            baseRequest.AddHeader("Content-Type", "application/json")
-                       .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}");
-
-            try
+            var result = Run(async () =>
             {
-                var response = client.Execute<ValidCommandGetResponse>(baseRequest);
-                if (response == null) throw new NullReferenceException("Response is null");
-                var validCommands = response.Data.commands;
-
-                return validCommands;
-            }
-            catch (Exception e)
+                using (var request = AuthedRequest(HttpMethod.Get, "command/valid"))
+                {
+                    var data = await SendJsonAsync<ValidCommandGetResponse>(request).ConfigureAwait(false);
+                    return data?.commands;
+                }
+            });
+            if (result == null)
             {
-                Log.Error($"Failed to get commands from server. {e.Message}");
-                throw;
+                Log.Warning("Failed to get valid commands from server.");
+                return new List<CommandOption>();
             }
+            return result;
         }
 
         public static List<Command> GetCommands()
         {
-            var baseRequest = new RestRequest("command/list");
-            baseRequest.AddHeader("Content-Type", "application/json")
-                       .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}");
-
-            try
+            List<Command> commands = Run(async () =>
             {
-                var response = client.Execute<CommandList>(baseRequest);
-                if (response == null) throw new NullReferenceException("Response is null");
-                var commands = response.Data.commands;
-               
-
-                DeleteCommands(commands.Count);
-                return commands;
-            } catch(Exception e)
+                using (var request = AuthedRequest(HttpMethod.Get, "command/list"))
+                {
+                    var data = await SendJsonAsync<CommandList>(request).ConfigureAwait(false);
+                    return data?.commands;
+                }
+            });
+            if (commands == null)
             {
-                Log.Error($"Failed to get commands from server. {e.Message}");
-                throw;
+                // Server unreachable / bad response: stay quiet (throttled) and try next poll.
+                WarnPollFailed("command poll");
+                return new List<Command>();
             }
-
+            if (commands.Count > 0)
+            {
+                DeleteCommands(commands.Count);
+            }
+            return commands;
         }
 
-        // This needs to be updated to specify what command should be deleted instead of a number
+        // Acknowledges fetched commands. If this fails the commands are redelivered next poll.
         private static void DeleteCommands(int number)
         {
-            if (number <= 0)
+            if (number <= 0) return;
+            bool ok = Run(async () =>
             {
-                return;
-            }
-
-            try
-            {
-
-                var baseRequest = new RestRequest("command/list", Method.DELETE);
-                baseRequest.AddHeader("Content-Type", "application/json")
-                           .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}")
-                           .AddQueryParameter("toDelete", number.ToString(), false);
-
-                var response = client.Execute(baseRequest);
-            } catch (Exception e)
-            {
-                Log.Error($"Failed to delete commands from server. {e.Message}");
-                throw;
-            }
+                using (var request = AuthedRequest(HttpMethod.Delete, $"command/list?toDelete={number}"))
+                {
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning($"Failed to acknowledge {number} commands; they will be redelivered.");
         }
 
         public static void UpdateWorld(string world)
         {
-            var baseRequest = new RestRequest("mod/world", Method.POST);
-            baseRequest.AddHeader("Content-Type", "application/json")
-                           .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}")
-                           .AddJsonBody(new PostWorld { world = world});
-            try
+            bool ok = Run(async () =>
             {
-                var response = client.Execute(baseRequest);
-            } catch(Exception e)
-            {
-                Log.Error($"Failed to provide world info to server. {e.Message}");
-                throw;
-            }
+                using (var request = AuthedRequest(HttpMethod.Post, "mod/world"))
+                {
+                    request.Content = JsonBody(new PostWorld { world = world });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning("Failed to provide world info to server.");
         }
 
         public static void GetConfig()
         {
-            RestRequest restRequest = new RestRequest("loyalty/config", Method.GET);
-            restRequest.AddHeader("Content-Type", "application/json")
-                .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}");
-
-            try
+            var config = Run(async () =>
             {
-                var response = client.Execute<Config>(restRequest);
-
-                if (response == null) throw new NullReferenceException("Response is null");
-
-                RimConnectSettings.silverAwardPoints = response.Data.silverAwardPoints;
+                using (var request = AuthedRequest(HttpMethod.Get, "loyalty/config"))
+                {
+                    return await SendJsonAsync<Config>(request).ConfigureAwait(false);
+                }
+            });
+            if (config != null)
+            {
+                RimConnectSettings.silverAwardPoints = config.silverAwardPoints;
             }
-            catch (Exception e)
+            else
             {
-                Log.Error(e.Message);
+                Log.Warning("Failed to fetch loyalty config from server.");
             }
         }
 
         public static void PostConfig()
         {
-            RestRequest restRequest = new RestRequest("loyalty/config", Method.POST);
-                restRequest.AddHeader("Content-Type", "application/json")
-                           .AddHeader("Authorization", $"Bearer {RimConnectSettings.token}")
-                           .AddJsonBody(new Config { silverAwardPoints = RimConnectSettings.silverAwardPoints });
-
-            try
+            bool ok = Run(async () =>
             {
-                var response = client.Execute(restRequest);
-            }
-            catch (Exception e)
-            {
-                Log.Error($"Failed to provide Loyalty Config to server. {e.Message}");
-                throw;
-            }
+                using (var request = AuthedRequest(HttpMethod.Post, "loyalty/config"))
+                {
+                    request.Content = JsonBody(new Config { silverAwardPoints = RimConnectSettings.silverAwardPoints });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning("Failed to provide Loyalty Config to server.");
         }
     }
 }

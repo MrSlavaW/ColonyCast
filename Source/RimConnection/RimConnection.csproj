@@ -12,15 +12,16 @@
 	<GenerateDependencyFile>false</GenerateDependencyFile>
 	<CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
   </PropertyGroup>
+  <!-- Fork: build into the repo mod layout (1.7/Assemblies + root About/Languages/Defs),
+       then copy or symlink this folder into RimWorld/Mods. No RIMWORLD_BASE_PATH needed. -->
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">
-    <OutputPath>$(RIMWORLD_BASE_PATH)\Mods\RimConnect\1.7\Assemblies</OutputPath>
+    <OutputPath>$(MSBuildProjectDirectory)\..\..\1.7\Assemblies</OutputPath>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Release|AnyCPU' ">
     <DebugType>none</DebugType>
-    <OutputPath>$(RIMWORLD_BASE_PATH)\Mods\RimConnect\1.7\Assemblies</OutputPath>
+    <OutputPath>$(MSBuildProjectDirectory)\..\..\1.7\Assemblies</OutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="RestSharp" Version="106.15.0" />
     <PackageReference Include="RimWorld.MultiplayerAPI" Version="0.6.0" />
     <PackageReference Include="Krafs.Rimworld.Ref" Version="1.7.5028" />
   </ItemGroup>
@@ -39,10 +40,7 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>..\..\About\Preview.png</TargetPath>
     </ContentWithTargetPath>
-    <ContentWithTargetPath Include="About\PublishedFileId.txt">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <TargetPath>..\..\About\PublishedFileId.txt</TargetPath>
-    </ContentWithTargetPath>
+    <!-- No PublishedFileId.txt in the fork yet: upstream's Workshop id was removed so we can never upload over their item. -->
     <ContentWithTargetPath Include="LoadFolders.xml">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <TargetPath>..\..\LoadFolders.xml</TargetPath>

@@ -1,15 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ModMetaData>
-  <name>RimConnect</name>
-  <author>InfinitySamurai</author>
-  <url>
-    https://github.com/Better-Scenes/RimConnect-mod
-  </url>
+  <name>RimConnect Fork</name>
+  <author>MrSlavaW (fork of RimConnect by InfinitySamurai / Better-Scenes)</author>
+  <url>https://github.com/Better-Scenes/RimConnect-mod</url>
   <supportedVersions>
-	  <li>1.6</li>
-	  <li>1.7</li>
+    <li>1.7</li>
   </supportedVersions>
-  <packageId>betterscenes.rimconnect</packageId>
+  <packageId>mrslavav.rimconnectfork</packageId>
   <modDependencies>
     <li>
       <packageId>brrainz.harmony</packageId>
@@ -23,46 +20,23 @@
     <li>Ludeon.RimWorld.Royalty</li>
     <li>Ludeon.RimWorld.Ideology</li>
     <li>Ludeon.RimWorld.Biotech</li>
-	<li>Ludeon.RimWorld.Anomaly</li>
-	<li>Ludeon.RimWorld.Odyssey</li>
+    <li>Ludeon.RimWorld.Anomaly</li>
+    <li>Ludeon.RimWorld.Odyssey</li>
     <li>brrainz.harmony</li>
     <li>rwmt.Multiplayer</li>
   </loadAfter>
-  <description>Twitch integration with RimConnect extension 
-  
-Version 1.7.0
+  <description>RimConnect Fork — a reworked fork of RimConnect (Twitch integration for RimWorld), version 0.1.0.
 
-=== ABOUT ===
+With RimConnect, viewers interact with the streamer's game through a Twitch extension: moderators run polls for events (Raining Men, raids, weather) and viewers spend loyalty "silver" in a store to send items and events into the colony. Over 700 commands are generated from the loaded defs, including modded content.
 
-With RimConnect, you give your viewers the ability to directly interact with your game. You or your moderators can set up polls for interesting events to occur in your game like "Raining Men" or "Remove all medicine" for your viewers to vote on. There is a Loyalty Store where viewers can accumulate Silver to spend to purchase every item in the game, modded or vanilla.
+This fork reworks the original mod: maintained for RimWorld 1.7, own backend/EBS with a Twitch extension, channel-points support planned, localization en/ru.
 
-Empower your community to trigger over 40 different events, including weather, raids, incidents, and custom built!
+SETUP
+1. Install this mod (and Harmony).
+2. Install the Twitch extension and open its configuration page.
+3. Copy the provided channel secret, paste it into this mod's settings, set the server URL, click Connect.
+4. Start the game; moderators create polls for viewers to vote on.
 
-Get some much needed help to survive with your viewers sending in supply drops of the items you need most! Or maybe just a bunch of poor quality pants...
-
-Enhance your RimWorld experience by allowing your community to tell the narrative. Will they help or hinder? Are they better or worse than Randy Random? 
-
-=== SETUP ===
-
-1. Subscribe/install this mod
-2. Install the Twitch extension, and visit the configuration page (Make sure to enable the extension in your video extension slot!).
-3. https://dashboard.twitch.tv/extensions/dpmu4zz6rii0emgay9ajrrhdjcw6ml
-4. From the configuration page, copy the provided secret, make sure not to share this.
-5. Open the RimWorld mod settings for RimConnect, paste in the secret and click connect.
-6. Start up the game and have your Moderators create polls for your viewers to vote on. 
-
-=== PLANNED FEATURES ===
-
-- Bits!
-- A.I. Integration
-- More Events
-
-=== HELP ===
-
-If you need further help setting up or have questions, first check out our Github Wiki pages: https://github.com/InfinitySamurai/RimConnect/wiki
-
-If you need help that isn't covered in the wiki, something isn't working, or you just have some cool ideas, join us over in the Better Goals discord channel!
-https://discord.gg/HmNA7Sb
-  </description>
+Fork of https://github.com/Better-Scenes/RimConnect-mod (GPL-3.0). Original authors: InfinitySamurai and Better-Scenes contributors.
+</description>
 </ModMetaData>
-

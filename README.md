@@ -1,4 +1,33 @@
-# RimConnect mod for RimWorld
+# RimConnect Fork
+
+Reworked fork of [Better-Scenes/RimConnect-mod](https://github.com/Better-Scenes/RimConnect-mod) (GPL-3.0), targeting RimWorld 1.7 only. New `packageId`: `mrslavav.rimconnectfork` (can coexist with the original mod).
+
+## Fork quickstart
+
+Requirements: RimWorld 1.7, .NET 10 SDK.
+
+```powershell
+# Build the mod into the repo layout (1.7/Assemblies + About/Defs/Languages at root)
+dotnet build Source\RimConnection\RimConnection.csproj -c Debug
+
+# Deploy a copy into RimWorld/Mods/RimConnectFork
+.\Deploy.ps1 -Configuration Debug
+
+# Run the dev backend (implements the mod contract in-memory)
+dotnet run --project Server\RimConnect.Server --urls http://localhost:18080
+```
+
+In the mod settings set **Server URL** to the backend address and the channel **Secret** (dev default: `dev-secret-change-me`, override with env `RIMCONNECT_MOD_SECRET`), then Connect. `POST /dev/enqueue` with header `X-Dev-Key: dev` injects a test command (`{actionHash, amount, boughtBy}`); `GET /dev/state` shows registered commands and queue.
+
+Notes:
+- Debug builds default to `http://localhost:8080/`; Release builds default to a placeholder URL — always set Server URL in mod settings for now.
+- Upstream Workshop `PublishedFileId.txt` was removed; this fork needs its own Workshop item before publishing.
+
+Roadmap: Twitch extension (panel/overlay/live-config) + EBS auth/PubSub (extension-first, no Affiliate needed), then Channel Points via EventSub, localization en/ru, public release.
+
+---
+
+# RimConnect mod for RimWorld (upstream)
 
 This repository is the Mod portion of RimConnect. It contains the code that handles events and what is available for streamers to use in their game. If you want to know more about how it works as a streamer or viewer, you can check out the attached wiki articles [over here](https://github.com/Better-Scenes/RimConnect-mod/wiki)
 
