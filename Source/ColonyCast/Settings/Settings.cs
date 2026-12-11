@@ -14,7 +14,8 @@ namespace ColonyCast
 #if DEBUG
         public static string BASE_URL = "http://localhost:8080/";
 #else
-        public static string BASE_URL = "http://rimconnect-backend.herokuapp.com/";
+        // Production bridge on the Oracle micro instance (see colonyserver deployment).
+        public static string BASE_URL = "https://92-5-239-0.sslip.io:8443/";
 #endif
 
         public static string secret = "";

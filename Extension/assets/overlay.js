@@ -3,7 +3,6 @@
 (function () {
   var win = document.getElementById('ccWindow');
   var toggleBtn = document.getElementById('toggleBtn');
-  var closeBtn = document.getElementById('closeBtn');
   var tabVotes = document.getElementById('tabVotes');
   var tabStore = document.getElementById('tabStore');
   var votesView = document.getElementById('votesView');
@@ -27,8 +26,6 @@
   toggleBtn.addEventListener('click', function () {
     if (win.hidden) openWindow(); else closeWindow();
   });
-  closeBtn.addEventListener('click', closeWindow);
-
   function showTab(which) {
     var votes = which === 'votes';
     votesView.hidden = !votes;

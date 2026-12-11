@@ -11,6 +11,18 @@ namespace ColonyCast
         public ColonyCastMod(ModContentPack content) : base(content)
         {
             this.settings = GetSettings<ColonyCastSettings>();
+            // Migrate legacy default server URLs saved by older builds so streamers
+            // never have to edit the address by hand after updating the mod.
+            if (ColonyCastSettings.serverUrl != null &&
+                (ColonyCastSettings.serverUrl.Contains("herokuapp.com")
+#if !DEBUG
+                 || ColonyCastSettings.serverUrl == "http://localhost:8080/"
+#endif
+                ))
+            {
+                ColonyCastSettings.serverUrl = ColonyCastSettings.BASE_URL;
+                Log.Message($"ColonyCast: migrated legacy server URL to '{ColonyCastSettings.BASE_URL}'.");
+            }
         }
 
         public override void DoSettingsWindowContents(Rect inRect)
