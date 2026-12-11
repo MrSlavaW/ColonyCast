@@ -1,15 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#22354f"/>
-      <stop offset="1" stop-color="#131e2e"/>
-    </linearGradient>
-    <linearGradient id="star" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="1" stop-color="#bfc9da"/>
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tile)" stroke="#9147ff" stroke-width="2.5"/>
-  <path fill="url(#star)" d="M32 8l5.2 16.4L54 24l-13 9.6 4.5 16.9L32 40.4 18.5 50.5 23 33.6 10 24l16.8.4z"/>
-  <circle cx="32" cy="32" r="5" fill="#9147ff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">
+  <!-- Orbit arcs between star tips -->
+  <g fill="none" stroke="#9147ff" stroke-width="7">
+    <path d="M116 24 A78 78 0 0 1 168 61"/>
+    <path d="M178 92 A78 78 0 0 1 158 152"/>
+    <path d="M132 171 A78 78 0 0 1 68 171"/>
+    <path d="M42 152 A78 78 0 0 1 22 92"/>
+    <path d="M32 61 A78 78 0 0 1 84 24"/>
+  </g>
+  <!-- Five-point star -->
+  <polygon fill="#9147ff" points="100,22 120,72 174,76 132,110 146,163 100,134 54,163 68,110 26,76 80,72"/>
+  <!-- Ball tips -->
+  <g fill="#9147ff">
+    <circle cx="100" cy="22" r="10"/>
+    <circle cx="174" cy="76" r="10"/>
+    <circle cx="146" cy="163" r="10"/>
+    <circle cx="54" cy="163" r="10"/>
+    <circle cx="26" cy="76" r="10"/>
+  </g>
+  <!-- Twitch Glitch glyph -->
+  <path fill="#ffffff" d="M72 74h56v42l-20 0-10 12V116H72z"/>
+  <path fill="none" stroke="#9147ff" stroke-width="2.5" d="M79 81h42v35h-17l-9 9v-9H79z"/>
+  <g fill="#9147ff">
+    <rect x="89" y="90" width="6" height="16"/>
+    <rect x="105" y="90" width="6" height="16"/>
+  </g>
 </svg>
