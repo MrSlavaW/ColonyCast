@@ -45,7 +45,8 @@
     questionEl: document.getElementById('pollQuestion'),
     optionsEl: document.getElementById('pollOptions'),
     metaEl: document.getElementById('pollMeta'),
-    lastResultEl: document.getElementById('lastResult')
+    lastResultEl: document.getElementById('lastResult'),
+    onBalance: setBalanceDisplay
   });
 
   var filterBtn = document.getElementById('storeFilterBtn');

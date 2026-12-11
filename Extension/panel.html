@@ -55,7 +55,8 @@
         questionEl: document.getElementById('pollQuestion'),
         optionsEl: document.getElementById('pollOptions'),
         metaEl: document.getElementById('pollMeta'),
-        lastResultEl: document.getElementById('lastResultCard')
+        lastResultEl: document.getElementById('lastResultCard'),
+        onBalance: function (n) { ColonyCastUI.setBalanceText(balanceEl, n); }
       });
 
       var filterBtn = document.getElementById('storeFilterBtn');

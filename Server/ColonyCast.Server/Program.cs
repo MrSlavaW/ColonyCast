@@ -240,7 +240,8 @@ app.MapPost("/twitch/polls", async (HttpRequest req) =>
         return Results.BadRequest(new { error = "question and at least 2 options required" });
     int durationSeconds = Math.Clamp(body.durationSeconds ?? 60, 0, 600);
     int minVotes = Math.Clamp(body.minVotes ?? 0, 0, 100000);
-    var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options, durationSeconds, minVotes);
+    string mode = body.mode == "silver" ? "silver" : "votes";
+    var poll = store.Channel(u.ChannelId).CreatePoll(body.question, body.options, durationSeconds, minVotes, mode);
     pubsub.Publish(u.ChannelId, new { type = "poll", poll = PollView.From(poll) });
     return Results.Ok(new { poll = PollView.From(poll) });
 });
@@ -253,6 +254,15 @@ app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
     var poll = store.Channel(u.ChannelId).FindPoll(id);
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
     if (body.optionIndex < 0 || body.optionIndex >= poll.Options.Count) return Results.BadRequest(new { error = "optionIndex out of range" });
+    if (poll.Mode == "silver")
+    {
+        int amount = body.amount <= 0 ? 1 : body.amount;
+        var buy = store.Channel(u.ChannelId).PourSilver(u.OpaqueId, poll, body.optionIndex, amount);
+        if (!buy.Ok)
+            return Results.Json(new { error = buy.Error, message = buy.Message, balance = buy.Balance }, statusCode: 400);
+        pubsub.Publish(u.ChannelId, new { type = "poll_vote", poll = PollView.From(poll) });
+        return Results.Ok(new { poll = PollView.From(poll), balance = buy.Balance });
+    }
     poll.Vote(u.OpaqueId, body.optionIndex);
     store.Channel(u.ChannelId).PersistVote(poll, u.OpaqueId, body.optionIndex);
     pubsub.Publish(u.ChannelId, new { type = "poll_vote", poll = PollView.From(poll) });
@@ -654,10 +664,15 @@ public sealed class CreatePollRequest
     public string? question { get; set; }
     public List<PollOptionRequest>? options { get; set; }
     public int? durationSeconds { get; set; } // null = default 60; 0 = manual close only
-    public int? minVotes { get; set; }         // null = 0 (no quorum)
+    public int? minVotes { get; set; }         // null = 0 (no quorum); in silver mode: min total silver
+    public string? mode { get; set; }          // "votes" (default) | "silver"
 }
 
-public sealed class VoteRequest { public int optionIndex { get; set; } }
+public sealed class VoteRequest
+{
+    public int optionIndex { get; set; }
+    public int amount { get; set; } = 1; // silver mode: amount to wager (ignored in votes mode)
+}
 
 public sealed class BuyRequest
 {
@@ -678,6 +693,7 @@ public sealed class PollOption
     public string Label { get; set; } = "";
     public string ActionHash { get; set; } = "";
     public HashSet<string> Voters { get; } = new();
+    public long Silver { get; set; } // total silver wagered in "silver" mode
 }
 
 public sealed class Poll
@@ -689,6 +705,7 @@ public sealed class Poll
     public bool Cancelled { get; set; }
     public DateTime? EndsAtUtc { get; set; }
     public int MinVotes { get; set; }
+    public string Mode { get; set; } = "votes"; // "votes" | "silver"
 
     public void Vote(string voterId, int optionIndex)
     {
@@ -706,7 +723,10 @@ public sealed class PollView
     public int? timeLeftSeconds { get; set; }
     public int minVotes { get; set; }
     public int totalVotes { get; set; }
+    public string mode { get; set; } = "votes";
     public List<PollOptionView> options { get; set; } = new();
+
+    public static long ScoreOf(Poll p, PollOption o) => p.Mode == "silver" ? o.Silver : o.Voters.Count;
 
     public static PollView From(Poll p)
     {
@@ -721,8 +741,9 @@ public sealed class PollView
             endsAt = p.EndsAtUtc?.ToString("o"),
             timeLeftSeconds = left,
             minVotes = p.MinVotes,
-            totalVotes = p.Options.Sum(o => o.Voters.Count),
-            options = p.Options.Select(o => new PollOptionView { label = o.Label, votes = o.Voters.Count }).ToList()
+            mode = p.Mode,
+            totalVotes = (int)p.Options.Sum(o => ScoreOf(p, o)),
+            options = p.Options.Select(o => new PollOptionView { label = o.Label, votes = o.Voters.Count, silver = o.Silver }).ToList()
         };
     }
 }
@@ -731,6 +752,7 @@ public sealed class PollOptionView
 {
     public string? label { get; set; }
     public int votes { get; set; }
+    public long silver { get; set; }
 }
 
 public sealed class PollResultView
@@ -855,6 +877,11 @@ public sealed class ServerStore
                 poll_id TEXT NOT NULL, option_idx INTEGER NOT NULL, user_id TEXT NOT NULL,
                 PRIMARY KEY (poll_id, user_id)
             );
+            CREATE TABLE IF NOT EXISTS poll_silver (
+                poll_id TEXT NOT NULL, option_idx INTEGER NOT NULL, user_id TEXT NOT NULL,
+                amount INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (poll_id, option_idx, user_id)
+            );
             CREATE TABLE IF NOT EXISTS last_results (
                 channel_id TEXT PRIMARY KEY, poll_id TEXT, question TEXT,
                 winner_label TEXT, winner_action_hash TEXT,
@@ -906,6 +933,7 @@ public sealed class ServerStore
                 """;
             backfill.ExecuteNonQuery();
         }
+        AddColumnIfMissing("polls", "mode", "TEXT NOT NULL DEFAULT 'votes'");
         AddColumnIfMissing("polls", "ends_at", "TEXT");
         AddColumnIfMissing("polls", "min_votes", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("polls", "cancelled", "INTEGER NOT NULL DEFAULT 0");
@@ -1138,7 +1166,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT id, question, open, ends_at, min_votes, cancelled FROM polls WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT id, question, open, ends_at, min_votes, cancelled, mode FROM polls WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -1150,7 +1178,8 @@ public sealed class ChannelState
                     Open = r.GetInt32(2) != 0,
                     EndsAtUtc = !r.IsDBNull(3) && DateTime.TryParse(r.GetString(3), out var ends) ? ends.ToUniversalTime() : null,
                     MinVotes = r.GetInt32(4),
-                    Cancelled = r.GetInt32(5) != 0
+                    Cancelled = r.GetInt32(5) != 0,
+                    Mode = r.IsDBNull(6) ? "votes" : r.GetString(6)
                 };
                 ch._polls.Add(poll);
             }
@@ -1179,6 +1208,15 @@ public sealed class ChannelState
             {
                 int idx = vrr.GetInt32(0);
                 if (idx >= 0 && idx < poll.Options.Count) poll.Options[idx].Voters.Add(vrr.GetString(1));
+            }
+            using var scmd = conn.CreateCommand();
+            scmd.CommandText = "SELECT option_idx, SUM(amount) FROM poll_silver WHERE poll_id = $pid GROUP BY option_idx";
+            scmd.Parameters.AddWithValue("$pid", pollId);
+            using var srr = scmd.ExecuteReader();
+            while (srr.Read())
+            {
+                int idx = srr.GetInt32(0);
+                if (idx >= 0 && idx < poll.Options.Count) poll.Options[idx].Silver = srr.GetInt64(1);
             }
         }
 
@@ -1517,13 +1555,14 @@ public sealed class ChannelState
         }
     }
 
-    public Poll CreatePoll(string question, List<PollOptionRequest> options, int durationSeconds = 60, int minVotes = 0)
+    public Poll CreatePoll(string question, List<PollOptionRequest> options, int durationSeconds = 60, int minVotes = 0, string mode = "votes")
     {
         EnsurePollsFresh();
         var poll = new Poll
         {
             Question = question,
             MinVotes = minVotes,
+            Mode = mode == "silver" ? "silver" : "votes",
             EndsAtUtc = durationSeconds > 0 ? DateTime.UtcNow.AddSeconds(durationSeconds) : null
         };
         foreach (var o in options)
@@ -1551,12 +1590,13 @@ public sealed class ChannelState
             using (var cmd = conn.CreateCommand())
             {
                 cmd.Transaction = tx;
-                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open, ends_at, min_votes, cancelled) VALUES ($id, $cid, $q, 1, $ends, $minv, 0)";
+                cmd.CommandText = "INSERT INTO polls (id, channel_id, question, open, ends_at, min_votes, cancelled, mode) VALUES ($id, $cid, $q, 1, $ends, $minv, 0, $mode)";
                 cmd.Parameters.AddWithValue("$id", poll.Id.ToString());
                 cmd.Parameters.AddWithValue("$cid", ChannelId);
                 cmd.Parameters.AddWithValue("$q", poll.Question);
                 cmd.Parameters.AddWithValue("$ends", (object?)poll.EndsAtUtc?.ToString("o") ?? DBNull.Value);
                 cmd.Parameters.AddWithValue("$minv", poll.MinVotes);
+                cmd.Parameters.AddWithValue("$mode", poll.Mode);
                 cmd.ExecuteNonQuery();
             }
             for (int i = 0; i < poll.Options.Count; i++)
@@ -1579,6 +1619,39 @@ public sealed class ChannelState
     {
         EnsurePollsFresh();
         lock (_lock) return _polls.FirstOrDefault(p => p.Id == id);
+    }
+
+    // Silver mode: deduct from balance, add to the option's wager total (persistent).
+    public BuyResult PourSilver(string userId, Poll poll, int optionIndex, int amount)
+    {
+        lock (_lock)
+        {
+            long balance = AccrueAndBalance(userId);
+            if (amount <= 0) return BuyResult.Fail("invalid_amount", "Amount must be positive.");
+            if (balance < amount) return BuyResult.Fail("insufficient_silver", $"Need {amount} silver, balance is {balance}.");
+            long newBalance = balance - amount;
+            _balances[userId] = newBalance;
+            PersistBalance(userId);
+            poll.Options[optionIndex].Silver += amount;
+            poll.Options[optionIndex].Voters.Add(userId);
+            PersistSilver(poll, optionIndex, userId, amount);
+            return BuyResult.Success(newBalance);
+        }
+    }
+
+    private void PersistSilver(Poll poll, int optionIndex, string userId, int amount)
+    {
+        using var conn = OpenDb(_dbPath);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO poll_silver (poll_id, option_idx, user_id, amount) VALUES ($pid, $idx, $uid, $amt)
+            ON CONFLICT(poll_id, option_idx, user_id) DO UPDATE SET amount = amount + excluded.amount
+            """;
+        cmd.Parameters.AddWithValue("$pid", poll.Id.ToString());
+        cmd.Parameters.AddWithValue("$idx", optionIndex);
+        cmd.Parameters.AddWithValue("$uid", userId);
+        cmd.Parameters.AddWithValue("$amt", amount);
+        cmd.ExecuteNonQuery();
     }
 
     public void PersistVote(Poll poll, string userId, int optionIndex)
@@ -1633,19 +1706,19 @@ public sealed class ChannelState
     private PollResultView FinishPoll(Poll poll, bool cancelled)
     {
         PollOption? winner = null;
-        int total = 0;
+        long total = 0;
         bool tie = false;
         bool quorumMet;
         lock (_lock)
         {
             poll.Open = false;
             poll.Cancelled = cancelled;
-            total = poll.Options.Sum(o => o.Voters.Count);
+            total = poll.Options.Sum(o => PollView.ScoreOf(poll, o));
             quorumMet = total >= poll.MinVotes;
-            var ranked = poll.Options.OrderByDescending(o => o.Voters.Count).ToList();
-            if (!cancelled && quorumMet && ranked.Count > 0 && ranked[0].Voters.Count > 0)
+            var ranked = poll.Options.OrderByDescending(o => PollView.ScoreOf(poll, o)).ToList();
+            if (!cancelled && quorumMet && ranked.Count > 0 && PollView.ScoreOf(poll, ranked[0]) > 0)
             {
-                tie = ranked.Count > 1 && ranked[1].Voters.Count == ranked[0].Voters.Count;
+                tie = ranked.Count > 1 && PollView.ScoreOf(poll, ranked[1]) == PollView.ScoreOf(poll, ranked[0]);
                 if (!tie) winner = ranked[0];
             }
         }
@@ -1655,8 +1728,8 @@ public sealed class ChannelState
             question = poll.Question,
             winnerLabel = winner?.Label,
             winnerActionHash = winner?.ActionHash,
-            winnerVotes = winner?.Voters.Count ?? 0,
-            totalVotes = total,
+            winnerVotes = winner != null ? (int)Math.Min(int.MaxValue, PollView.ScoreOf(poll, winner)) : 0,
+            totalVotes = (int)Math.Min(int.MaxValue, total),
             enqueued = false,
             tie = tie,
             quorumMet = quorumMet,

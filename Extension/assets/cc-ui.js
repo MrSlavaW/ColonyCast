@@ -44,23 +44,66 @@ window.ColonyCastUI = (function () {
   // opts: containerEl (shown/hidden with poll), emptyEl (optional, shown when no poll),
   //       questionEl, optionsEl, metaEl, lastResultEl (optional)
   function createPolls(opts) {
+    var currentMode = 'votes';
+    var wager = 10;
+    var wagerRow = null;
+    var wagerInput = null;
+
+    function scoreOf(poll, opt) { return poll.mode === 'silver' ? (opt.silver || 0) : opt.votes; }
+
+    function ensureWagerRow() {
+      if (wagerRow) return wagerRow;
+      wagerRow = document.createElement('div');
+      wagerRow.className = 'poll-wager';
+      wagerRow.appendChild(document.createTextNode('Your silver wager: '));
+      wagerInput = document.createElement('input');
+      wagerInput.type = 'number';
+      wagerInput.min = '1';
+      wagerInput.value = String(wager);
+      wagerInput.style.width = '80px';
+      wagerInput.addEventListener('input', function () {
+        var v = parseInt(wagerInput.value || '1', 10);
+        wager = isNaN(v) || v < 1 ? 1 : v;
+      });
+      wagerRow.appendChild(wagerInput);
+      wagerRow.appendChild(document.createTextNode(' — click an option to pour silver on it.'));
+      if (opts.optionsEl.parentNode) opts.optionsEl.parentNode.insertBefore(wagerRow, opts.optionsEl);
+      return wagerRow;
+    }
+
     function render(poll) {
       if (!poll) {
         if (opts.emptyEl) opts.emptyEl.hidden = false;
         if (opts.containerEl) opts.containerEl.hidden = true;
+        if (wagerRow) wagerRow.style.display = 'none';
+        currentMode = 'votes';
         return;
       }
+      currentMode = poll.mode === 'silver' ? 'silver' : 'votes';
       if (opts.emptyEl) opts.emptyEl.hidden = true;
       if (opts.containerEl) opts.containerEl.hidden = false;
+      if (currentMode === 'silver') {
+        ensureWagerRow();
+        wagerRow.style.display = '';
+      } else if (wagerRow) {
+        wagerRow.style.display = 'none';
+      }
       opts.questionEl.textContent = poll.question;
       opts.optionsEl.innerHTML = '';
-      var total = poll.options.reduce(function (s, o) { return s + o.votes; }, 0);
+      var total = poll.options.reduce(function (s, o) { return s + scoreOf(poll, o); }, 0);
       poll.options.forEach(function (opt, i) {
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'poll-option';
-        var pct = total > 0 ? Math.round(100 * opt.votes / total) : 0;
-        btn.textContent = opt.label + ' — ' + opt.votes + ' (' + pct + '%)';
+        var score = scoreOf(poll, opt);
+        var pct = total > 0 ? Math.round(100 * score / total) : 0;
+        if (currentMode === 'silver') {
+          btn.appendChild(document.createTextNode(opt.label + ' — '));
+          btn.appendChild(silverIconEl());
+          btn.appendChild(document.createTextNode(' ' + score + ' (' + pct + '%) · ' + opt.votes + ' voters'));
+        } else {
+          btn.textContent = opt.label + ' — ' + opt.votes + ' (' + pct + '%)';
+        }
         var bar = document.createElement('div');
         bar.className = 'poll-bar';
         var fill = document.createElement('div');
@@ -71,7 +114,14 @@ window.ColonyCastUI = (function () {
         btn.addEventListener('click', function () { vote(i); });
         opts.optionsEl.appendChild(btn);
       });
-      if (opts.metaEl) opts.metaEl.textContent = total + ' vote(s). Click an option to vote.';
+      if (opts.metaEl) {
+        opts.metaEl.textContent = currentMode === 'silver'
+          ? total + ' silver poured.'
+          : total + ' vote(s). Click an option to vote.';
+      }
+      if (poll.timeLeftSeconds != null && opts.metaEl) {
+        opts.metaEl.textContent += ' Ends in ' + poll.timeLeftSeconds + 's.';
+      }
     }
 
     function renderLastResult(res) {
@@ -96,10 +146,13 @@ window.ColonyCastUI = (function () {
           return authFetch('/twitch/polls/' + data.poll.id + '/vote', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ optionIndex: index })
+            body: JSON.stringify({ optionIndex: index, amount: wager })
           }).then(function (r) { return r.json(); });
         })
-        .then(function (data) { if (data && data.poll) render(data.poll); })
+        .then(function (data) {
+          if (data && data.poll) render(data.poll);
+          if (data && data.balance != null && opts.onBalance) opts.onBalance(data.balance);
+        })
         .catch(function (err) { console.log('[ColonyCast] vote failed', err); });
     }
 
