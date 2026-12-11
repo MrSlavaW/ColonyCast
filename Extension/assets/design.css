@@ -127,7 +127,12 @@
 .opt-picker.open { opacity: 1; transform: translateX(0); pointer-events: auto; }
 .opt-picker[hidden] { display: none; }
 .cc-picker-head { display: flex; align-items: center; justify-content: space-between; padding: 11px 13px; border-bottom: 1px solid var(--cc-border-soft); font-weight: 700; font-size: 14px; }
-.cc-picker-close { background: var(--cc-panel-3); border: 1px solid var(--cc-border); color: var(--cc-text); width: 30px; height: 30px; border-radius: 50%; padding: 0; cursor: pointer; font-size: 15px; line-height: 1; flex: none; }
+.cc-picker-close {
+  background: var(--cc-panel-3); border: 1px solid var(--cc-border); color: var(--cc-text);
+  width: 30px; height: 30px; border-radius: 50%; padding: 0; cursor: pointer; flex: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.cc-picker-close svg { width: 13px; height: 13px; display: block; }
 .cc-picker-close:hover { border-color: var(--cc-accent); filter: none; }
 .cc-picker-search {
   margin: 10px 12px 0; padding: 8px 10px;
