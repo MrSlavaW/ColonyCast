@@ -52,11 +52,13 @@ namespace ColonyCast
             {
                 lastColonistSync = DateTime.UtcNow;
                 var snapshot = registry.CollectEntries();
+                string colonyId = registry.colonyId;
+                string colonyName = Find.World?.info?.name;
                 Task.Run(() =>
                 {
                     try
                     {
-                        var rows = ColonyCastAPI.SyncColonists(snapshot);
+                        var rows = ColonyCastAPI.SyncColonists(snapshot, colonyId, colonyName);
                         if (rows != null) registry.PendingRows = rows;
                     }
                     catch (System.Exception e)

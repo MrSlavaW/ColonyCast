@@ -254,13 +254,13 @@ namespace ColonyCast
             if (!ok) Log.Warning($"Failed to acknowledge {number} commands; they will be redelivered.");
         }
 
-        public static List<ColonistRow> SyncColonists(List<ColonistRosterEntry> entries)
+        public static List<ColonistRow> SyncColonists(List<ColonistRosterEntry> entries, string colonyId, string colonyName)
         {
             var result = Run(async () =>
             {
                 using (var request = AuthedRequest(HttpMethod.Post, "colonists/sync"))
                 {
-                    request.Content = JsonBody(new ColonistSyncRequest { colonists = entries });
+                    request.Content = JsonBody(new ColonistSyncRequest { colonists = entries, colonyId = colonyId, colonyName = colonyName });
                     return await SendJsonAsync<ColonistListResponse>(request).ConfigureAwait(false);
                 }
             });

@@ -13,6 +13,8 @@ namespace ColonyCast
     public class ColonistSyncRequest
     {
         public List<ColonistRosterEntry> colonists { get; set; }
+        public string colonyId { get; set; }
+        public string colonyName { get; set; }
     }
 
     public class ColonistRow

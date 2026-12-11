@@ -386,11 +386,11 @@ app.MapPost("/colonists/sync", async (HttpRequest req) =>
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
     var body = await req.ReadFromJsonAsync<ColonistSyncRequest>();
     var ch = store.Channel(chId);
-    int synced = body?.colonists != null ? ch.UpsertRoster(body.colonists) : 0;
-    // Return only the rows this save just synced, so other colonies on the same
-    // channel do not leak their (archived) pawns into this save's local registry.
-    var requested = body?.colonists?.Select(e => e.thingId).Where(id => !string.IsNullOrEmpty(id)).ToHashSet() ?? new HashSet<string?>();
-    var rows = ch.ListColonists().Where(r => requested.Contains(r.thingId)).ToList();
+    string colonyId = string.IsNullOrEmpty(body?.colonyId) ? (ch.ActiveColonyId ?? "legacy") : body!.colonyId!;
+    int synced = body?.colonists != null ? ch.UpsertRoster(body.colonists, colonyId) : 0;
+    // Return only this colony's synced rows, so other saves on the same channel
+    // do not leak their (archived) pawns into this save's local registry.
+    var rows = ch.ListColonists(colonyId);
     return Results.Ok(new { synced, colonists = rows });
 });
 
@@ -850,6 +850,8 @@ public sealed class ColonistRosterEntry
 public sealed class ColonistSyncRequest
 {
     public List<ColonistRosterEntry>? colonists { get; set; }
+    public string? colonyId { get; set; }
+    public string? colonyName { get; set; }
 }
 
 public sealed class ColonistBindRequest
@@ -932,6 +934,7 @@ public sealed class RaffleView
 
 public sealed class ColonistRow
 {
+    public string colonyId { get; set; } = "legacy";
     public string thingId { get; set; } = "";
     public string? name { get; set; }
     public string status { get; set; } = "alive"; // alive | dead | archived
@@ -1167,11 +1170,11 @@ public sealed class ServerStore
                 PRIMARY KEY (raffle_id, user_key)
             );
             CREATE TABLE IF NOT EXISTS colonists (
-                channel_id TEXT NOT NULL, thing_id TEXT NOT NULL,
+                channel_id TEXT NOT NULL, colony_id TEXT NOT NULL DEFAULT 'legacy', thing_id TEXT NOT NULL,
                 name TEXT, status TEXT NOT NULL DEFAULT 'alive',
                 user_id TEXT, opaque_id TEXT, display_name TEXT, bound_source TEXT,
                 updated_at TEXT,
-                PRIMARY KEY (channel_id, thing_id)
+                PRIMARY KEY (channel_id, colony_id, thing_id)
             );
             CREATE TABLE IF NOT EXISTS last_results (
                 channel_id TEXT PRIMARY KEY, poll_id TEXT, question TEXT,
@@ -1229,6 +1232,35 @@ public sealed class ServerStore
         AddColumnIfMissing("last_results", "enqueued_count", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("last_results", "refunded", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("channels", "public_roster", "INTEGER NOT NULL DEFAULT 1");
+        AddColumnIfMissing("channels", "active_colony_id", "TEXT");
+
+        // Colonists: migrate pre-colony-scoped table (PK without colony_id) in place.
+        {
+            using var check = conn.CreateCommand();
+            check.CommandText = "PRAGMA table_info(colonists)";
+            using var reader = check.ExecuteReader();
+            bool hasColony = false;
+            while (reader.Read()) if (reader.GetString(1) == "colony_id") hasColony = true;
+            reader.Close();
+            if (!hasColony)
+            {
+                using var mig = conn.CreateCommand();
+                mig.CommandText = """
+                    CREATE TABLE colonists_new (
+                        channel_id TEXT NOT NULL, colony_id TEXT NOT NULL DEFAULT 'legacy', thing_id TEXT NOT NULL,
+                        name TEXT, status TEXT NOT NULL DEFAULT 'alive',
+                        user_id TEXT, opaque_id TEXT, display_name TEXT, bound_source TEXT,
+                        updated_at TEXT,
+                        PRIMARY KEY (channel_id, colony_id, thing_id)
+                    );
+                    INSERT INTO colonists_new (channel_id, colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at)
+                    SELECT channel_id, 'legacy', thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at FROM colonists;
+                    DROP TABLE colonists;
+                    ALTER TABLE colonists_new RENAME TO colonists;
+                    """;
+                mig.ExecuteNonQuery();
+            }
+        }
         AddColumnIfMissing("polls", "ends_at", "TEXT");
         AddColumnIfMissing("polls", "min_votes", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("polls", "cancelled", "INTEGER NOT NULL DEFAULT 0");
@@ -1321,6 +1353,13 @@ public sealed class ChannelState
         set { _publicRoster = value; if (!_loading) PersistChannelRow(); }
     }
 
+    private string? _activeColonyId;
+    public string? ActiveColonyId
+    {
+        get => _activeColonyId;
+        set { _activeColonyId = value; if (!_loading) PersistChannelRow(); }
+    }
+
     public string? WorldName
     {
         get => _worldName;
@@ -1350,19 +1389,21 @@ public sealed class ChannelState
             using var conn = OpenDb(_dbPath);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster)
-                VALUES ($cid, $secret, $silver, $world, $public)
+                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id)
+                VALUES ($cid, $secret, $silver, $world, $public, $activeColony)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     pairing_secret = excluded.pairing_secret,
                     silver_award_points = excluded.silver_award_points,
                     world_name = excluded.world_name,
-                    public_roster = excluded.public_roster
+                    public_roster = excluded.public_roster,
+                    active_colony_id = excluded.active_colony_id
                 """;
             cmd.Parameters.AddWithValue("$cid", ChannelId);
             cmd.Parameters.AddWithValue("$secret", (object?)PairingSecret ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$silver", _silverAwardPoints);
             cmd.Parameters.AddWithValue("$world", (object?)_worldName ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$public", _publicRoster ? 1 : 0);
+            cmd.Parameters.AddWithValue("$activeColony", (object?)_activeColonyId ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
     }
@@ -1374,7 +1415,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster FROM channels WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id FROM channels WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -1383,6 +1424,7 @@ public sealed class ChannelState
                 ch._silverAwardPoints = r.GetInt32(1);
                 ch._worldName = r.IsDBNull(2) ? null : r.GetString(2);
                 ch._publicRoster = r.GetInt32(3) != 0;
+                ch._activeColonyId = r.IsDBNull(4) ? null : r.GetString(4);
             }
         }
 
@@ -1497,23 +1539,24 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at FROM colonists WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at FROM colonists WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 var row = new ColonistRow
                 {
-                    thingId = r.GetString(0),
-                    name = r.IsDBNull(1) ? null : r.GetString(1),
-                    status = r.GetString(2),
-                    userId = r.IsDBNull(3) ? null : r.GetString(3),
-                    opaqueId = r.IsDBNull(4) ? null : r.GetString(4),
-                    displayName = r.IsDBNull(5) ? null : r.GetString(5),
-                    boundSource = r.IsDBNull(6) ? null : r.GetString(6),
-                    updatedAt = r.IsDBNull(7) ? null : r.GetString(7)
+                    colonyId = r.GetString(0),
+                    thingId = r.GetString(1),
+                    name = r.IsDBNull(2) ? null : r.GetString(2),
+                    status = r.GetString(3),
+                    userId = r.IsDBNull(4) ? null : r.GetString(4),
+                    opaqueId = r.IsDBNull(5) ? null : r.GetString(5),
+                    displayName = r.IsDBNull(6) ? null : r.GetString(6),
+                    boundSource = r.IsDBNull(7) ? null : r.GetString(7),
+                    updatedAt = r.IsDBNull(8) ? null : r.GetString(8)
                 };
-                ch._colonists[row.thingId] = row;
+                ch._colonists[row.colonyId + "|" + row.thingId] = row;
             }
         }
 
@@ -1947,14 +1990,15 @@ public sealed class ChannelState
         using var conn = OpenDb(_dbPath);
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO colonists (channel_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at)
-            VALUES ($cid, $thing, $name, $status, $uid, $opaque, $display, $source, $updated)
-            ON CONFLICT(channel_id, thing_id) DO UPDATE SET
+            INSERT INTO colonists (channel_id, colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at)
+            VALUES ($cid, $colony, $thing, $name, $status, $uid, $opaque, $display, $source, $updated)
+            ON CONFLICT(channel_id, colony_id, thing_id) DO UPDATE SET
                 name=excluded.name, status=excluded.status, user_id=excluded.user_id,
                 opaque_id=excluded.opaque_id, display_name=excluded.display_name,
                 bound_source=excluded.bound_source, updated_at=excluded.updated_at
             """;
         cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$colony", row.colonyId);
         cmd.Parameters.AddWithValue("$thing", row.thingId);
         cmd.Parameters.AddWithValue("$name", (object?)row.name ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$status", row.status);
@@ -1968,21 +2012,28 @@ public sealed class ChannelState
 
     private static string NowIso() => DateTime.UtcNow.ToString("o");
 
-    public int UpsertRoster(IEnumerable<ColonistRosterEntry> entries)
+    public int UpsertRoster(IEnumerable<ColonistRosterEntry> entries, string? colonyId = null)
     {
+        string colony = string.IsNullOrEmpty(colonyId) ? (_activeColonyId ?? "legacy") : colonyId!;
         lock (_lock)
         {
+            if (_activeColonyId != colony)
+            {
+                _activeColonyId = colony;
+                PersistChannelRow();
+            }
             int synced = 0;
             var newlyArchived = new List<string>();
             foreach (var e in entries)
             {
                 if (string.IsNullOrEmpty(e.thingId)) continue;
                 string status = e.status is "alive" or "dead" or "gone" ? e.status : "alive";
-                if (!_colonists.TryGetValue(e.thingId!, out var row))
+                string key = colony + "|" + e.thingId;
+                if (!_colonists.TryGetValue(key, out var row))
                 {
                     if (status == "gone") continue; // never seen alive here; nothing to archive
-                    row = new ColonistRow { thingId = e.thingId!, name = e.name, status = status, updatedAt = NowIso() };
-                    _colonists[row.thingId] = row;
+                    row = new ColonistRow { colonyId = colony, thingId = e.thingId!, name = e.name, status = status, updatedAt = NowIso() };
+                    _colonists[key] = row;
                 }
                 else
                 {
@@ -1999,14 +2050,22 @@ public sealed class ChannelState
         }
     }
 
+    private ColonistRow? FindColonistLocked(string thingId)
+    {
+        string colony = _activeColonyId ?? "legacy";
+        if (_colonists.TryGetValue(colony + "|" + thingId, out var row)) return row;
+        return _colonists.Values.FirstOrDefault(r => r.thingId == thingId);
+    }
+
     public ColonistRow BindColonist(string thingId, string? userId, string? opaqueId, string? displayName, string source)
     {
         lock (_lock)
         {
-            if (!_colonists.TryGetValue(thingId, out var row))
+            var row = FindColonistLocked(thingId);
+            if (row == null)
             {
-                row = new ColonistRow { thingId = thingId, status = "alive" };
-                _colonists[thingId] = row;
+                row = new ColonistRow { colonyId = _activeColonyId ?? "legacy", thingId = thingId, status = "alive" };
+                _colonists[row.colonyId + "|" + thingId] = row;
             }
             row.userId = string.IsNullOrEmpty(userId) ? null : userId;
             row.opaqueId = string.IsNullOrEmpty(opaqueId) ? null : opaqueId;
@@ -2022,7 +2081,8 @@ public sealed class ChannelState
     {
         lock (_lock)
         {
-            if (!_colonists.TryGetValue(thingId, out var row)) return;
+            var row = FindColonistLocked(thingId);
+            if (row == null) return;
             row.userId = null;
             row.opaqueId = null;
             row.displayName = null;
@@ -2032,17 +2092,19 @@ public sealed class ChannelState
         }
     }
 
-    public List<ColonistRow> ListColonists()
+    public List<ColonistRow> ListColonists(string? colonyId = null)
     {
         lock (_lock)
         {
+            string colony = colonyId ?? _activeColonyId ?? "legacy";
             static int StatusRank(string s) => s == "alive" ? 0 : s == "dead" ? 1 : 2;
             return _colonists.Values
+                .Where(r => r.colonyId == colony)
                 .OrderBy(r => StatusRank(r.status))
                 .ThenBy(r => r.name ?? r.thingId)
                 .Select(r => new ColonistRow
                 {
-                    thingId = r.thingId, name = r.name, status = r.status,
+                    colonyId = r.colonyId, thingId = r.thingId, name = r.name, status = r.status,
                     userId = r.userId, opaqueId = r.opaqueId, displayName = r.displayName,
                     boundSource = r.boundSource, updatedAt = r.updatedAt
                 })
@@ -2079,7 +2141,8 @@ public sealed class ChannelState
     {
         lock (_lock)
         {
-            if (!_colonists.TryGetValue(thingId, out var pawn))
+            var pawn = FindColonistLocked(thingId);
+            if (pawn == null)
                 return (null, "unknown_colonist");
             if (pawn.status == "archived")
                 return (null, "colonist_archived");

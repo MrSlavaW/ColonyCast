@@ -36,6 +36,10 @@ namespace ColonyCast
     // which the server records as "archived" until the streamer acts on the record.
     public class ColonistRegistryComponent : GameComponent
     {
+        // Stable identity of this save's colony, generated once and persisted in the save.
+        // The server scopes rosters by it so multiple saves on one channel do not mix.
+        public string colonyId;
+
         public Dictionary<string, ColonistBinding> bindings = new Dictionary<string, ColonistBinding>();
 
         // Rows returned by the server after a sync; applied on the main thread next tick.
@@ -53,6 +57,8 @@ namespace ColonyCast
         public override void ExposeData()
         {
             base.ExposeData();
+            Scribe_Values.Look(ref colonyId, "colonyId");
+            if (string.IsNullOrEmpty(colonyId)) colonyId = System.Guid.NewGuid().ToString("N");
             Scribe_Collections.Look(ref bindings, "colonistBindings", LookMode.Deep);
             if (bindings == null) bindings = new Dictionary<string, ColonistBinding>();
         }
