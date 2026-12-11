@@ -1,0 +1,16 @@
+[Unit]
+Description=ColonyCast EBS dev instance (test harness, localhost only)
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/colonyserver-dev
+EnvironmentFile=/opt/colonyserver-dev/.env
+ExecStart=/opt/colonyserver-dev/ColonyCast.Server
+Restart=on-failure
+RestartSec=5
+MemoryMax=250M
+SyslogIdentifier=colonyserver-dev
+
+[Install]
+WantedBy=multi-user.target
