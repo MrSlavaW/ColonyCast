@@ -65,6 +65,9 @@ window.ColonyCastUI = (function () {
     var wager = 10;
     var wagerRow = null;
     var wagerInput = null;
+    var countdownEl = null;
+    var endsAtMs = null;
+    var reloadDoneFor = null;
 
     function scoreOf(poll, opt) { return poll.mode === 'silver' ? (opt.silver || 0) : opt.votes; }
 
@@ -136,8 +139,13 @@ window.ColonyCastUI = (function () {
           ? total + ' silver poured.'
           : total + ' vote(s). Click an option to vote.';
       }
-      if (poll.timeLeftSeconds != null && opts.metaEl) {
-        opts.metaEl.textContent += ' Ends in ' + poll.timeLeftSeconds + 's.';
+      if (opts.metaEl) {
+        endsAtMs = poll.endsAt ? Date.parse(poll.endsAt) : null;
+        countdownEl = document.createElement('span');
+        countdownEl.className = 'poll-countdown';
+        opts.metaEl.appendChild(document.createTextNode(' '));
+        opts.metaEl.appendChild(countdownEl);
+        updateCountdown();
       }
     }
 
@@ -185,6 +193,21 @@ window.ColonyCastUI = (function () {
         })
         .catch(function (err) { console.log('[ColonyCast] poll load failed', err); });
     }
+
+    // Live countdown: ticks locally from the server-provided endsAt,
+    // and reloads the poll once when it reaches zero (server auto-closes).
+    function updateCountdown() {
+      if (!countdownEl) return;
+      if (!endsAtMs) { countdownEl.textContent = ''; return; }
+      var left = Math.max(0, Math.ceil((endsAtMs - Date.now()) / 1000));
+      countdownEl.textContent = 'Ends in ' + left + 's.';
+      countdownEl.classList.toggle('urgent', left <= 10);
+      if (left <= 0 && reloadDoneFor !== endsAtMs) {
+        reloadDoneFor = endsAtMs;
+        load();
+      }
+    }
+    setInterval(updateCountdown, 250);
 
     return {
       load: load,
