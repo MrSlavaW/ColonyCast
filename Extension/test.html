@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ColonyCast — local test harness</title>
+  <link rel="stylesheet" href="assets/design.css" />
+  <link rel="stylesheet" href="assets/style.css" />
+</head>
+<body>
+  <h1>ColonyCast — local test harness</h1>
+  <div class="card">
+    <p class="muted">
+      Dev mode only (server env <code>COLONYCAST_DEV_MODE=true</code>). Simulates the Twitch
+      Extension Helper: pick a fake viewer identity, then open the real panel / overlay /
+      config / live views below. The server signs a genuine extension JWT for the chosen
+      identity, so backend auth, pairing, polls and store run exactly as in production.
+    </p>
+    <p>
+      <label>Channel ID <input id="channelId" type="text" value="98028587" size="14" /></label>
+      <label>Viewer ID (opaque) <input id="opaqueId" type="text" value="U98028587" size="16" /></label>
+      <label>Role
+        <select id="role">
+          <option value="broadcaster" selected>broadcaster</option>
+          <option value="moderator">moderator</option>
+          <option value="viewer">viewer</option>
+        </select>
+      </label>
+    </p>
+    <p>
+      <button type="button" data-page="panel.html">Open Panel</button>
+      <button type="button" data-page="overlay.html">Open Overlay</button>
+      <button type="button" data-page="config.html">Open Config</button>
+      <button type="button" data-page="live.html">Open Live</button>
+    </p>
+    <pre id="log">Ready. Pick a view above.</pre>
+  </div>
+  <iframe id="view" name="view" title="ColonyCast test view"
+          style="width:100%;height:760px;border:1px solid var(--cc-border);border-radius:10px;background:#0b1220"></iframe>
+
+  <script>
+    (function () {
+      var logEl = document.getElementById('log');
+      var frame = document.getElementById('view');
+
+      function log(text) { logEl.textContent = text; }
+      function val(id) { return document.getElementById(id).value.trim(); }
+
+      function openView(page) {
+        var channelId = val('channelId') || '98028587';
+        var opaqueId = val('opaqueId') || 'Udevuser';
+        var role = val('role') || 'viewer';
+        var url = '/dev/twitch-token?channelId=' + encodeURIComponent(channelId) +
+          '&opaqueId=' + encodeURIComponent(opaqueId) + '&role=' + encodeURIComponent(role);
+        log('Requesting test token for ' + opaqueId + ' (' + role + ') on channel ' + channelId + '…');
+        fetch(url)
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) {
+              log('Token request failed (HTTP ' + res.status + '). Is COLONYCAST_DEV_MODE=true on the server? ' + JSON.stringify(res.d));
+              return;
+            }
+            var src = '/dev/' + page + '?token=' + encodeURIComponent(res.d.token) +
+              '&channelId=' + encodeURIComponent(channelId);
+            frame.src = src;
+            log('Opened ' + page + ' as ' + opaqueId + ' (' + role + ').');
+          })
+          .catch(function (err) { log('Token request error: ' + err.message); });
+      }
+
+      document.querySelectorAll('button[data-page]').forEach(function (btn) {
+        btn.addEventListener('click', function () { openView(btn.getAttribute('data-page')); });
+      });
+    })();
+  </script>
+</body>
+</html>

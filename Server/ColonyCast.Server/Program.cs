@@ -26,6 +26,18 @@ var app = builder.Build();
 
 app.UseCors(policy => policy.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod());
 
+// Dev test harness (Extension/test.html + stubbed Twitch helper) is only
+// available when COLONYCAST_DEV_MODE=true. Never enable this in production.
+bool devMode = Environment.GetEnvironmentVariable("COLONYCAST_DEV_MODE") == "true";
+if (!devMode)
+{
+    app.Use(async (ctx, next) =>
+    {
+        if (ctx.Request.Path.Value == "/test.html") { ctx.Response.StatusCode = 404; return; }
+        await next();
+    });
+}
+
 // Serve the Twitch extension front-end (panel/config/live) for local testing.
 string? extensionRoot = Environment.GetEnvironmentVariable("COLONYCAST_EXTENSION_ROOT");
 if (string.IsNullOrEmpty(extensionRoot))
@@ -339,6 +351,61 @@ app.MapPost("/loyalty/config", async (HttpRequest req) =>
     if (body != null) store.Channel(chId).SilverAwardPoints = body.silverAwardPoints;
     return Results.Ok(new { success = true });
 });
+
+// ---- Dev test harness (COLONYCAST_DEV_MODE=true only) -----------------------
+// Mints extension JWTs signed with the real shared secret and serves the real
+// extension pages with the Twitch helper replaced by a stub, so panel/overlay/
+// config/live can be exercised in a plain browser with no Twitch involved.
+
+if (devMode)
+{
+    app.MapGet("/dev/twitch-token", (HttpRequest req) =>
+    {
+        if (string.IsNullOrEmpty(extSecretB64))
+            return Results.Json(new { error = "COLONYCAST_TWITCH_EXT_SECRET not configured" }, statusCode: 503);
+        string channelId = req.Query["channelId"].ToString() is var c && !string.IsNullOrEmpty(c) ? c : "98028587";
+        string opaqueId = req.Query["opaqueId"].ToString() is var o && !string.IsNullOrEmpty(o) ? o : "Udevuser";
+        string role = req.Query["role"].ToString() is var r && !string.IsNullOrEmpty(r) ? r : "broadcaster";
+        long exp = DateTimeOffset.UtcNow.AddHours(2).ToUnixTimeSeconds();
+        string header = B64Url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
+        string payload = B64Url(JsonSerializer.Serialize(new
+        {
+            channel_id = channelId,
+            opaque_user_id = opaqueId,
+            user_id = opaqueId.TrimStart('U'),
+            role,
+            exp
+        }));
+        using var hmac = new HMACSHA256(Convert.FromBase64String(extSecretB64));
+        string sig = B64UrlBytes(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{header}.{payload}")));
+        return Results.Ok(new { token = $"{header}.{payload}.{sig}", channelId, opaqueId, role });
+    });
+
+    string[] devPages = { "panel.html", "overlay.html", "config.html", "live.html" };
+    foreach (var page in devPages)
+    {
+        app.MapGet("/dev/" + page, async (HttpRequest req) =>
+        {
+            if (extensionRoot == null) return Results.NotFound(new { error = "Extension folder not found" });
+            string path = Path.Combine(extensionRoot, page);
+            if (!File.Exists(path)) return Results.NotFound(new { error = "page not found" });
+            string html = await File.ReadAllTextAsync(path);
+            string token = req.Query["token"].ToString();
+            string channelId = req.Query["channelId"].ToString();
+            string stub = "<script>window.Twitch={ext:{"
+                + "onAuthorized:function(cb){cb({token:" + JsonSerializer.Serialize(token)
+                + ",channelId:" + JsonSerializer.Serialize(channelId)
+                + ",userId:" + JsonSerializer.Serialize(channelId) + "});},"
+                + "onContext:function(cb){cb({channelId:" + JsonSerializer.Serialize(channelId) + ",mode:'viewer'});},"
+                + "listen:function(t,cb){window.__ccDevBroadcast=cb;}"
+                + "}};</script>";
+            html = html.Replace(
+                "<script src=\"https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js\"></script>",
+                stub);
+            return Results.Content(html, "text/html");
+        });
+    }
+}
 
 // ---- Dev-only injection ------------------------------------------------------
 
