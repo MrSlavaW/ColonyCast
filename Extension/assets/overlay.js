@@ -83,7 +83,6 @@
   var adminStatusEl = document.getElementById('adminPollStatus');
   var adminCloseBtn = document.getElementById('adminCloseBtn');
   var adminCancelBtn = document.getElementById('adminCancelBtn');
-  var adminOptionsEl = document.getElementById('adminOptions');
   var adminMsgEl = document.getElementById('adminCreateMsg');
 
   function isPrivilegedRole() {
@@ -114,36 +113,6 @@
       .catch(function (err) { adminStatusEl.textContent = 'Status failed: ' + err.message; });
   }
 
-  function addAdminOptionRow() {
-    var rows = adminOptionsEl.querySelectorAll('.admin-opt-row');
-    if (rows.length >= 6) return;
-    var row = document.createElement('div');
-    row.className = 'admin-opt-row';
-    var sel = document.createElement('select');
-    adminCommands.forEach(function (c) {
-      var o = document.createElement('option');
-      o.value = c.actionHash;
-      o.textContent = (c.category ? c.category + ': ' : '') + c.name;
-      sel.appendChild(o);
-    });
-    row.appendChild(sel);
-    var rm = document.createElement('button');
-    rm.type = 'button';
-    rm.className = 'admin-btn ghost admin-opt-remove';
-    rm.textContent = 'Remove';
-    rm.addEventListener('click', function () { row.remove(); refreshAdminRemoveButtons(); });
-    row.appendChild(rm);
-    adminOptionsEl.appendChild(row);
-    refreshAdminRemoveButtons();
-  }
-
-  function refreshAdminRemoveButtons() {
-    var rows = adminOptionsEl.querySelectorAll('.admin-opt-row');
-    rows.forEach(function (r) {
-      r.querySelector('.admin-opt-remove').disabled = rows.length <= 2;
-    });
-  }
-
   function loadAdmin() {
     loadAdminStatus();
     var pairingBlock = document.getElementById('adminPairingBlock');
@@ -162,58 +131,34 @@
         });
     }
     if (!adminCommandsLoaded) {
-      authFetch('/twitch/commands')
-        .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
-        .then(function (data) {
-          adminCommands = data.commands;
-          adminCommandsLoaded = true;
-          while (adminOptionsEl.children.length < 2) addAdminOptionRow();
-        })
-        .catch(function (err) { adminMsgEl.textContent = 'Catalogue failed: ' + err.message; });
+      adminCommandsLoaded = true;
+      adminForm.loadCommands();
     }
   }
 
-  document.getElementById('adminAddOptionBtn').addEventListener('click', addAdminOptionRow);
-  document.getElementById('adminDurationSel').addEventListener('change', function () {
-    var custom = this.value === 'custom';
-    document.getElementById('adminDurationCustom').style.display = custom ? '' : 'none';
-  });
-  document.getElementById('adminCopyBtn').addEventListener('click', function () {
-    if (adminPairSecret && navigator.clipboard) navigator.clipboard.writeText(adminPairSecret);
+  // Full poll creator (same component as the Live page): search rows,
+  // favourites, duration incl. custom, mode, min threshold, tie behavior.
+  var adminForm = ColonyCastUI.createPollForm({
+    rowsEl: document.getElementById('adminOptionRows'),
+    favChipsEl: document.getElementById('adminFavChips'),
+    addBtnEl: document.getElementById('adminAddOptionBtn'),
+    questionEl: document.getElementById('adminQuestion'),
+    durationSelEl: document.getElementById('adminDurationSel'),
+    durationCustomEl: document.getElementById('adminDurationCustom'),
+    minVotesEl: document.getElementById('adminMinVotes'),
+    tieSelEl: document.getElementById('adminTieSel'),
+    modeName: 'adminMode',
+    createBtnEl: document.getElementById('adminCreateBtn'),
+    statusEl: adminMsgEl,
+    onCreated: function (poll) {
+      adminPollId = poll.id;
+      loadAdminStatus();
+      polls.load();
+    }
   });
 
-  document.getElementById('adminCreateBtn').addEventListener('click', function () {
-    var options = [];
-    adminOptionsEl.querySelectorAll('select').forEach(function (sel) {
-      if (sel.value) options.push({ label: sel.options[sel.selectedIndex].textContent, actionHash: sel.value });
-    });
-    if (options.length < 2) { adminMsgEl.textContent = 'Pick at least 2 options (load catalogue first).'; return; }
-    var durationSel = document.getElementById('adminDurationSel');
-    var duration;
-    if (durationSel.value === 'custom') {
-      duration = parseInt(document.getElementById('adminDurationCustom').value || '0', 10);
-      if (!duration || duration < 1) { adminMsgEl.textContent = 'Enter custom duration seconds (1–3600).'; return; }
-    } else {
-      duration = parseInt(durationSel.value, 10) || 0;
-    }
-    var modeEl = document.querySelector('input[name="adminMode"]:checked');
-    authFetch('/twitch/polls', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        question: document.getElementById('adminQuestion').value,
-        options: options,
-        durationSeconds: duration,
-        mode: modeEl ? modeEl.value : 'votes'
-      })
-    }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (res) {
-        if (!res.ok) { adminMsgEl.textContent = 'Create failed: ' + (res.d.error || ''); return; }
-        adminMsgEl.textContent = 'Poll open: ' + res.d.poll.question;
-        loadAdminStatus();
-        polls.load();
-      })
-      .catch(function (err) { adminMsgEl.textContent = 'Create failed: ' + err.message; });
+  document.getElementById('adminCopyBtn').addEventListener('click', function () {
+    if (adminPairSecret && navigator.clipboard) navigator.clipboard.writeText(adminPairSecret);
   });
 
   function adminFinish(path) {

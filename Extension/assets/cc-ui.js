@@ -409,11 +409,211 @@ window.ColonyCastUI = (function () {
     };
   }
 
+  // ---- Poll creator form (shared by Live page and overlay Administration) ----
+  // Dynamic option rows with catalogue search, favourites (localStorage),
+  // duration presets + custom seconds, votes/silver mode, tie behavior.
+  function createPollForm(opts) {
+    var MAX_OPTIONS = 6;
+    var commands = [];
+    var rows = [];
+    var favourites = [];
+    try { favourites = JSON.parse(localStorage.getItem('cc-favourites') || '[]'); } catch (e) { favourites = []; }
+
+    function log(text) { if (opts.statusEl) opts.statusEl.textContent = text; }
+    function saveFavourites() { try { localStorage.setItem('cc-favourites', JSON.stringify(favourites)); } catch (e) {} }
+    function isFav(hash) { return favourites.some(function (f) { return f.hash === hash; }); }
+    function toggleFav(cmd) {
+      if (isFav(cmd.actionHash)) {
+        favourites = favourites.filter(function (f) { return f.hash !== cmd.actionHash; });
+      } else {
+        favourites.push({ hash: cmd.actionHash, name: cmd.name, category: cmd.category });
+      }
+      saveFavourites();
+      renderFavChips();
+    }
+
+    function renderFavChips() {
+      if (!opts.favChipsEl) return;
+      opts.favChipsEl.innerHTML = '';
+      if (!favourites.length) return;
+      var label = document.createElement('span');
+      label.className = 'muted';
+      label.textContent = 'Favourites:';
+      opts.favChipsEl.appendChild(label);
+      favourites.forEach(function (f) {
+        var chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'chip';
+        chip.textContent = f.name;
+        chip.addEventListener('click', function () { applyCommand(f); });
+        opts.favChipsEl.appendChild(chip);
+      });
+    }
+
+    function applyCommand(fav) {
+      var row = rows.find(function (r) { return !r.hash; });
+      if (!row) {
+        if (rows.length >= MAX_OPTIONS) { log('Maximum options reached.'); return; }
+        rows.push({ hash: null, label: '' });
+        row = rows[rows.length - 1];
+      }
+      row.hash = fav.hash || fav.actionHash;
+      row.label = fav.name;
+      renderRows();
+    }
+
+    function matchesFor(query) {
+      var q = query.trim().toLowerCase();
+      if (!q) return [];
+      return commands.filter(function (c) {
+        return (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.category || '').toLowerCase().indexOf(q) >= 0;
+      }).slice(0, 8);
+    }
+
+    function renderResults(container, query, row) {
+      container.innerHTML = '';
+      matchesFor(query).forEach(function (cmd) {
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'opt-result';
+        var label = document.createElement('span');
+        label.textContent = (cmd.category ? cmd.category + ': ' : '') + cmd.name;
+        btn.appendChild(label);
+        var star = document.createElement('span');
+        star.className = 'fav-star';
+        star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+        star.title = 'Toggle favourite';
+        star.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          toggleFav(cmd);
+          star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
+        });
+        btn.appendChild(star);
+        btn.addEventListener('click', function () {
+          row.hash = cmd.actionHash;
+          row.label = cmd.name;
+          renderRows();
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function renderRows() {
+      opts.rowsEl.innerHTML = '';
+      rows.forEach(function (row, idx) {
+        var wrap = document.createElement('div');
+        wrap.className = 'opt-row';
+        var head = document.createElement('div');
+        head.className = 'opt-head';
+        var input = document.createElement('input');
+        input.type = 'search';
+        input.placeholder = 'Option ' + (idx + 1) + ' — search commands…';
+        input.value = row.label || '';
+        var resultsEl = document.createElement('div');
+        resultsEl.className = 'opt-results';
+        input.addEventListener('input', function () {
+          row.label = input.value;
+          renderResults(resultsEl, input.value, row);
+        });
+        head.appendChild(input);
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'remove-btn';
+        remove.textContent = 'Remove';
+        remove.disabled = rows.length <= 2;
+        remove.addEventListener('click', function () {
+          rows.splice(idx, 1);
+          renderRows();
+        });
+        head.appendChild(remove);
+        wrap.appendChild(head);
+        wrap.appendChild(resultsEl);
+        opts.rowsEl.appendChild(wrap);
+      });
+    }
+
+    function loadCommands() {
+      if (!ready()) return Promise.resolve();
+      return authFetch('/twitch/commands')
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+        .then(function (data) {
+          commands = data.commands;
+          if (rows.length === 0) rows = [{ hash: null, label: '' }, { hash: null, label: '' }];
+          renderRows();
+          renderFavChips();
+          log(commands.length + ' commands in catalogue. Pick at least 2 options.');
+        })
+        .catch(function (err) { log('Failed to load catalogue: ' + err.message + ' (is the mod connected?)'); });
+    }
+
+    function selectedOptions() {
+      return rows.filter(function (r) { return r.hash; })
+        .map(function (r) { return { label: r.label, actionHash: r.hash }; });
+    }
+
+    function pollMode() {
+      var sel = document.querySelector('input[name="' + opts.modeName + '"]:checked');
+      return sel ? sel.value : 'votes';
+    }
+
+    if (opts.addBtnEl) {
+      opts.addBtnEl.addEventListener('click', function () {
+        if (rows.length >= MAX_OPTIONS) { log('Maximum ' + MAX_OPTIONS + ' options.'); return; }
+        rows.push({ hash: null, label: '' });
+        renderRows();
+      });
+    }
+    if (opts.durationSelEl && opts.durationCustomEl) {
+      opts.durationSelEl.addEventListener('change', function () {
+        var custom = this.value === 'custom';
+        opts.durationCustomEl.style.display = custom ? '' : 'none';
+        if (custom) opts.durationCustomEl.focus();
+      });
+    }
+    if (opts.createBtnEl) {
+      opts.createBtnEl.addEventListener('click', function () {
+        var options = selectedOptions();
+        if (options.length < 2) { log('Pick at least 2 options (click a search result).'); return; }
+        var duration;
+        if (opts.durationSelEl.value === 'custom') {
+          duration = parseInt(opts.durationCustomEl.value || '0', 10);
+          if (!duration || duration < 1) { log('Enter a custom duration in seconds (1–3600).'); return; }
+        } else {
+          duration = parseInt(opts.durationSelEl.value, 10) || 0;
+        }
+        var minVotes = opts.minVotesEl ? (parseInt(opts.minVotesEl.value || '0', 10) || 0) : 0;
+        var tieBehavior = opts.tieSelEl ? opts.tieSelEl.value : 'none';
+        authFetch('/twitch/polls', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            question: opts.questionEl.value,
+            options: options,
+            durationSeconds: duration,
+            minVotes: minVotes,
+            mode: pollMode(),
+            tieBehavior: tieBehavior
+          })
+        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) { log('Create failed: ' + (res.d.error || res.d.message || '')); return; }
+            log('Poll open (' + res.d.poll.mode + '): ' + res.d.poll.question +
+              (res.d.poll.timeLeftSeconds != null ? ' Ends in ' + res.d.poll.timeLeftSeconds + 's.' : ''));
+            if (opts.onCreated) opts.onCreated(res.d.poll);
+          })
+          .catch(function (err) { log('Create failed: ' + err.message); });
+      });
+    }
+
+    return { loadCommands: loadCommands };
+  }
+
   return {
     silverIconEl: silverIconEl,
     setBalanceText: setBalanceText,
     installFilterToggle: installFilterToggle,
     createPolls: createPolls,
-    createStore: createStore
+    createStore: createStore,
+    createPollForm: createPollForm
   };
 })();

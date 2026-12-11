@@ -62,9 +62,10 @@
         <label class="admin-label">Question
           <input id="adminQuestion" type="text" value="What happens next?" />
         </label>
-        <div id="adminOptions"></div>
+        <div id="adminFavChips" class="cc-chips"></div>
+        <div id="adminOptionRows"></div>
         <button type="button" id="adminAddOptionBtn" class="admin-btn ghost">Add option</button>
-        <div class="admin-row">
+        <div class="admin-row row-controls">
           <label>Duration
             <select id="adminDurationSel">
               <option value="0">Manual</option>
@@ -80,6 +81,16 @@
             <label><input type="radio" name="adminMode" value="votes" checked /><span>Votes</span></label>
             <label><input type="radio" name="adminMode" value="silver" /><span>Silver</span></label>
           </span>
+          <label>Min. votes / silver
+            <input id="adminMinVotes" type="number" min="0" value="0" style="width:72px" />
+          </label>
+          <label>On tie
+            <select id="adminTieSel">
+              <option value="none" selected>Nothing</option>
+              <option value="random">Random winner</option>
+              <option value="all">All tied options</option>
+            </select>
+          </label>
         </div>
         <button type="button" id="adminCreateBtn" class="admin-btn primary">Create poll</button>
         <div id="adminCreateMsg" class="muted"></div>

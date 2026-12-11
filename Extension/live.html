@@ -7,30 +7,6 @@
   <link rel="stylesheet" href="assets/design.css" />
   <link rel="stylesheet" href="assets/style.css" />
   <script src="https://extension-files.twitch.tv/helper/v1/twitch-ext.min.js"></script>
-  <style>
-    .opt-row { margin-bottom: 10px; }
-    .opt-head { display: flex; gap: 8px; align-items: center; }
-    .opt-head input[type="search"] { flex: 1; }
-    .opt-results { margin-top: 4px; max-height: 168px; overflow-y: auto; }
-    .opt-result {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      width: 100%; text-align: left; margin-bottom: 4px; padding: 7px 10px;
-      background: var(--cc-panel-2); color: var(--cc-text); border: 1px solid var(--cc-border-soft);
-      border-radius: var(--cc-radius-sm); cursor: pointer; font-weight: 400;
-    }
-    .opt-result:hover { border-color: var(--cc-accent); filter: none; }
-    .fav-star { background: transparent; color: var(--cc-gold); padding: 2px 6px; font-size: 15px; flex: none; }
-    .fav-star:hover { filter: none; }
-    .remove-btn { background: var(--cc-panel-3); flex: none; padding: 7px 11px; }
-    .seg { display: inline-flex; background: var(--cc-bg); border: 1px solid var(--cc-border); border-radius: 999px; padding: 3px; gap: 3px; }
-    .seg label { margin: 0; cursor: pointer; }
-    .seg input { display: none; }
-    .seg span { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 13px; color: var(--cc-muted); }
-    .seg input:checked + span { background: var(--cc-accent); color: #fff; font-weight: 700; }
-    .row-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin: 12px 0; }
-    .row-controls label { color: var(--cc-muted); font-size: 12px; }
-    .row-controls select, .row-controls input[type="number"] { margin-left: 6px; }
-  </style>
 </head>
 <body>
   <h1>ColonyCast — live</h1>
@@ -84,206 +60,33 @@
     <pre id="pollState">—</pre>
   </div>
   <script src="assets/extension.js"></script>
+  <script src="assets/cc-ui.js"></script>
   <script>
     (function () {
-      var MAX_OPTIONS = 6;
       var createdPollId = null;
-      var commands = [];
-      var rows = []; // {hash, label}
-      var favourites = [];
-      try { favourites = JSON.parse(localStorage.getItem('cc-favourites') || '[]'); } catch (e) { favourites = []; }
-
-      var rowsEl = document.getElementById('optionRows');
       var stateEl = document.getElementById('pollState');
       var closeBtn = document.getElementById('closeBtn');
       var cancelBtn = document.getElementById('cancelBtn');
 
-      function saveFavourites() {
-        try { localStorage.setItem('cc-favourites', JSON.stringify(favourites)); } catch (e) {}
-      }
-      function isFav(hash) { return favourites.some(function (f) { return f.hash === hash; }); }
-      function toggleFav(cmd) {
-        if (isFav(cmd.actionHash)) {
-          favourites = favourites.filter(function (f) { return f.hash !== cmd.actionHash; });
-        } else {
-          favourites.push({ hash: cmd.actionHash, name: cmd.name, category: cmd.category });
-        }
-        saveFavourites();
-        renderFavChips();
-      }
-
-      function renderFavChips() {
-        var el = document.getElementById('favChips');
-        el.innerHTML = '';
-        if (!favourites.length) return;
-        var label = document.createElement('span');
-        label.className = 'muted';
-        label.textContent = 'Favourites:';
-        el.appendChild(label);
-        favourites.forEach(function (f) {
-          var chip = document.createElement('button');
-          chip.type = 'button';
-          chip.className = 'chip';
-          chip.textContent = f.name;
-          chip.addEventListener('click', function () { applyCommand(f); });
-          el.appendChild(chip);
-        });
-      }
-
-      function applyCommand(fav) {
-        // Fill first empty row, otherwise append a new row (within limits).
-        var row = rows.find(function (r) { return !r.hash; });
-        if (!row) {
-          if (rows.length >= MAX_OPTIONS) { log('Maximum options reached.'); return; }
-          rows.push({ hash: null, label: '' });
-          row = rows[rows.length - 1];
-        }
-        row.hash = fav.hash || fav.actionHash;
-        row.label = fav.name;
-        renderRows();
-      }
-
       function log(text) { stateEl.textContent = text; }
 
-      function matchesFor(query) {
-        var q = query.trim().toLowerCase();
-        if (!q) return [];
-        return commands.filter(function (c) {
-          return (c.name || '').toLowerCase().indexOf(q) >= 0 || (c.category || '').toLowerCase().indexOf(q) >= 0;
-        }).slice(0, 8);
-      }
-
-      function renderRows() {
-        rowsEl.innerHTML = '';
-        rows.forEach(function (row, idx) {
-          var wrap = document.createElement('div');
-          wrap.className = 'opt-row';
-
-          var head = document.createElement('div');
-          head.className = 'opt-head';
-          var input = document.createElement('input');
-          input.type = 'search';
-          input.placeholder = 'Option ' + (idx + 1) + ' — search commands…';
-          input.value = row.label || '';
-          input.addEventListener('input', function () {
-            row.label = input.value;
-            if (row.hash && input.value !== row.label) { /* label edited manually; keep hash only if name unchanged */ }
-            renderResults(resultsEl, input.value, row);
-          });
-          head.appendChild(input);
-
-          var remove = document.createElement('button');
-          remove.type = 'button';
-          remove.className = 'remove-btn';
-          remove.textContent = 'Remove';
-          remove.disabled = rows.length <= 2;
-          remove.addEventListener('click', function () {
-            rows.splice(idx, 1);
-            renderRows();
-          });
-          head.appendChild(remove);
-          wrap.appendChild(head);
-
-          var resultsEl = document.createElement('div');
-          resultsEl.className = 'opt-results';
-          wrap.appendChild(resultsEl);
-
-          rowsEl.appendChild(wrap);
-        });
-      }
-
-      function renderResults(container, query, row) {
-        container.innerHTML = '';
-        matchesFor(query).forEach(function (cmd) {
-          var btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'opt-result';
-          var label = document.createElement('span');
-          label.textContent = (cmd.category ? cmd.category + ': ' : '') + cmd.name;
-          btn.appendChild(label);
-          var star = document.createElement('span');
-          star.className = 'fav-star';
-          star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
-          star.title = 'Toggle favourite';
-          star.addEventListener('click', function (ev) {
-            ev.stopPropagation();
-            toggleFav(cmd);
-            star.textContent = isFav(cmd.actionHash) ? '★' : '☆';
-          });
-          btn.appendChild(star);
-          btn.addEventListener('click', function () {
-            row.hash = cmd.actionHash;
-            row.label = cmd.name;
-            renderRows();
-          });
-          container.appendChild(btn);
-        });
-      }
-
-      document.getElementById('addOptionBtn').addEventListener('click', function () {
-        if (rows.length >= MAX_OPTIONS) { log('Maximum ' + MAX_OPTIONS + ' options.'); return; }
-        rows.push({ hash: null, label: '' });
-        renderRows();
-      });
-
-      function loadCommands() {
-        window.ColonyCast.authFetch('/twitch/commands')
-          .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
-          .then(function (data) {
-            commands = data.commands;
-            if (rows.length === 0) rows = [{ hash: null, label: '' }, { hash: null, label: '' }];
-            renderRows();
-            renderFavChips();
-            log(commands.length + ' commands in catalogue. Pick at least 2 options.');
-          })
-          .catch(function (err) {
-            log('Failed to load catalogue: ' + err.message + ' (is the mod connected?)');
-          });
-      }
-
-      function selectedOptions() {
-        return rows.filter(function (r) { return r.hash; })
-          .map(function (r) { return { label: r.label, actionHash: r.hash }; });
-      }
-
-      function pollMode() {
-        var sel = document.querySelector('input[name="pollMode"]:checked');
-        return sel ? sel.value : 'votes';
-      }
-
-      document.getElementById('createBtn').addEventListener('click', function () {
-        var options = selectedOptions();
-        if (options.length < 2) { log('Pick at least 2 options (click a search result).'); return; }
-        var durationSel = document.getElementById('durationSel');
-        var duration;
-        if (durationSel.value === 'custom') {
-          duration = parseInt(document.getElementById('durationCustom').value || '0', 10);
-          if (!duration || duration < 1) { log('Enter a custom duration in seconds (1–3600).'); return; }
-        } else {
-          duration = parseInt(durationSel.value, 10) || 0;
+      var form = ColonyCastUI.createPollForm({
+        rowsEl: document.getElementById('optionRows'),
+        favChipsEl: document.getElementById('favChips'),
+        addBtnEl: document.getElementById('addOptionBtn'),
+        questionEl: document.getElementById('question'),
+        durationSelEl: document.getElementById('durationSel'),
+        durationCustomEl: document.getElementById('durationCustom'),
+        minVotesEl: document.getElementById('minVotes'),
+        tieSelEl: document.getElementById('tieSel'),
+        modeName: 'pollMode',
+        createBtnEl: document.getElementById('createBtn'),
+        statusEl: stateEl,
+        onCreated: function (poll) {
+          createdPollId = poll.id;
+          closeBtn.disabled = false;
+          cancelBtn.disabled = false;
         }
-        var minVotes = parseInt(document.getElementById('minVotes').value || '0', 10) || 0;
-        window.ColonyCast.authFetch('/twitch/polls', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            question: document.getElementById('question').value,
-            options: options,
-            durationSeconds: duration,
-            minVotes: minVotes,
-            mode: pollMode(),
-            tieBehavior: document.getElementById('tieSel').value
-          })
-        }).then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-          .then(function (res) {
-            if (!res.ok) { log('Create failed: ' + (res.d.error || res.d.message || '')); return; }
-            createdPollId = res.d.poll.id;
-            closeBtn.disabled = false;
-            cancelBtn.disabled = false;
-            log('Poll open (' + res.d.poll.mode + '): ' + res.d.poll.question +
-              (res.d.poll.timeLeftSeconds != null ? ' Ends in ' + res.d.poll.timeLeftSeconds + 's.' : ''));
-          })
-          .catch(function (err) { log('Create failed: ' + err.message); });
       });
 
       function finishPoll(path) {
@@ -306,19 +109,13 @@
           .catch(function (err) { log('Failed: ' + err.message); });
       }
 
-      document.getElementById('durationSel').addEventListener('change', function () {
-        var custom = this.value === 'custom';
-        document.getElementById('durationCustom').style.display = custom ? '' : 'none';
-        if (custom) document.getElementById('durationCustom').focus();
-      });
-
       closeBtn.addEventListener('click', function () { finishPoll('/close'); });
       cancelBtn.addEventListener('click', function () { finishPoll('/cancel'); });
 
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
-          loadCommands();
+          form.loadCommands();
         }
       }, 300);
       setTimeout(function () { clearInterval(check); }, 15000);
