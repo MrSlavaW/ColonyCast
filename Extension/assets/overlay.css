@@ -73,6 +73,22 @@ button { font-family: var(--cc-font); }
 .admin-block strong { display: block; margin-bottom: 8px; }
 .admin-label { display: block; font-size: 12px; color: var(--cc-muted); margin-bottom: 8px; }
 .admin-label input { width: 100%; box-sizing: border-box; margin-top: 4px; }
+
+/* Admin form controls: same treatment as the Live page (design tokens),
+   instead of falling back to UA-default widgets inside the overlay iframe. */
+#adminView input[type="text"], #adminView input[type="search"], #adminView input[type="number"], #adminView select {
+  background: var(--cc-bg); color: var(--cc-text);
+  border: 1px solid var(--cc-border); border-radius: var(--cc-radius-sm);
+  padding: 8px 10px; font-family: var(--cc-font); font-size: 13px;
+}
+#adminView input:focus, #adminView select:focus { outline: 2px solid var(--cc-accent-dim); border-color: var(--cc-accent); }
+#adminView .opt-head .remove-btn {
+  background: var(--cc-panel-3); color: var(--cc-text);
+  border: 1px solid var(--cc-border); border-radius: 999px; padding: 7px 12px;
+  font-size: 12px; font-weight: 600;
+}
+#adminView .opt-head .remove-btn:hover:not(:disabled) { border-color: var(--cc-accent); filter: none; }
+#adminView .opt-head .remove-btn:disabled { background: var(--cc-panel-3); color: var(--cc-muted); border-color: var(--cc-border-soft); }
 .admin-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .admin-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 12px; color: var(--cc-muted); }
 .admin-row select, .admin-row input[type="number"] { margin-left: 6px; }

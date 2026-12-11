@@ -42,7 +42,14 @@
     titleEl.textContent = votes ? 'Viewer Voting' : admin ? 'Administration' : 'Silver Store';
     headerBalance.hidden = votes || admin;
     if (which === 'store') store.load();
-    if (admin) loadAdmin();
+    if (admin) {
+      loadAdmin();
+      if (!adminStatusTimer) {
+        adminStatusTimer = setInterval(function () {
+          if (!adminView.hidden) loadAdminStatus();
+        }, 5000);
+      }
+    }
   }
   tabVotes.addEventListener('click', function () { showTab('votes'); });
   tabStore.addEventListener('click', function () { showTab('store'); });
@@ -80,6 +87,7 @@
   var adminCommandsLoaded = false;
   var adminPollId = null;
   var adminPairSecret = null;
+  var adminStatusTimer = null;
   var adminStatusEl = document.getElementById('adminPollStatus');
   var adminCloseBtn = document.getElementById('adminCloseBtn');
   var adminCancelBtn = document.getElementById('adminCancelBtn');
