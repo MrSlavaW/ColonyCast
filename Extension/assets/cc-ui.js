@@ -212,7 +212,7 @@ window.ColonyCastUI = (function () {
           return authFetch('/twitch/polls/' + data.poll.id + '/vote', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ optionIndex: index, amount: wager })
+            body: JSON.stringify({ optionIndex: index, amount: wager, displayName: window.ColonyCast.state.displayName })
           }).then(function (r) { return r.json(); });
         })
         .then(function (data) {
@@ -330,7 +330,7 @@ window.ColonyCastUI = (function () {
       authFetch('/twitch/store/buy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionHash: item.actionHash, amount: amount })
+        body: JSON.stringify({ actionHash: item.actionHash, amount: amount, displayName: window.ColonyCast.state.displayName })
       }).then(function (r) {
         return r.json().then(function (data) { return { ok: r.ok, status: r.status, data: data }; });
       }).then(function (res) {
@@ -994,7 +994,11 @@ window.ColonyCastUI = (function () {
         btn.className = 'cc-action-btn';
         btn.textContent = r.joined ? 'Leave raffle' : 'Enter raffle';
         btn.addEventListener('click', function () {
-          authFetch('/twitch/raffles/' + r.id + (r.joined ? '/leave' : '/enter'), { method: 'POST' })
+          authFetch('/twitch/raffles/' + r.id + (r.joined ? '/leave' : '/enter'), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ displayName: window.ColonyCast.state.displayName })
+          })
             .then(function () { load(); })
             .catch(function (err) { console.log('[ColonyCast] raffle enter/leave failed', err); });
         });

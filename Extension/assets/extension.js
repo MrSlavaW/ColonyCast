@@ -50,8 +50,16 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
   var registerAuth = (Twitch.ext.onAuthorized || Twitch.ext.onAuthorize || function () {
     setStatus('Extension Helper has no onAuthorized/onAuthorize callback.', false);
   }).bind(Twitch.ext);
+  function captureViewer() {
+    try {
+      var v = Twitch.ext.viewer;
+      if (v && v.login) state.displayName = v.login;
+    } catch (e) { /* viewer identity may be unavailable without Identity Link */ }
+  }
+
   registerAuth(function (auth) {
     console.log('[ColonyCast] onAuthorized fired, channelId:', auth.channelId);
+    captureViewer();
     state.token = auth.token;
     state.channelId = auth.channelId;
     state.ready = true;
@@ -71,6 +79,10 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || '';
 
   // PubSub broadcast subscription (server pushes poll/store events).
   // Pages register handlers via ColonyCast.onBroadcast(fn); polling remains as fallback.
+  if (typeof Twitch.ext.onViewerLoaded === 'function') {
+    try { Twitch.ext.onViewerLoaded(function () { captureViewer(); }); } catch (e) {}
+  }
+
   state.broadcastHandlers = [];
   function onBroadcast(fn) { if (typeof fn === 'function') state.broadcastHandlers.push(fn); }
   if (typeof Twitch.ext.listen === 'function') {

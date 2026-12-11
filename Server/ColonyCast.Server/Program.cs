@@ -2,6 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.FileProviders;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -154,6 +155,15 @@ IResult? ExtClaims(HttpRequest req, out ExtUser user)
 bool IsPrivileged(ExtUser u) => u.Role is "broadcaster" or "moderator" or "editor";
 string IdentityKey(ExtUser u) => !string.IsNullOrEmpty(u.UserId) ? "u:" + u.UserId : "o:" + u.OpaqueId;
 
+// Viewer-supplied display names (from Extension Helper viewer.login) are cosmetic only;
+// validate shape so they are safe to echo into game notifications/bindings.
+static string? SanitizeDisplayName(string? raw)
+{
+    if (string.IsNullOrWhiteSpace(raw)) return null;
+    var t = raw.Trim();
+    return Regex.IsMatch(t, "^[A-Za-z0-9_]{1,25}$") ? t : null;
+}
+
 IResult CreateRaffleForChannel(string channelId, CreateRaffleRequest body)
 {
     if (string.IsNullOrEmpty(body.thingId)) return Results.BadRequest(new { error = "thingId required" });
@@ -230,7 +240,7 @@ app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
         return Results.BadRequest(new { error = "actionHash required" });
     int amount = Math.Clamp(body.amount <= 0 ? 1 : body.amount, 1, 10);
     var ch = store.Channel(u.ChannelId);
-    var result = ch.TryBuy(u.OpaqueId, body.actionHash, amount);
+    var result = ch.TryBuy(u.OpaqueId, body.actionHash, amount, SanitizeDisplayName(body.displayName));
     if (!result.Ok)
     {
         int status = result.Error == "cooldown" ? 429 : 400;
@@ -464,18 +474,21 @@ app.MapPost("/twitch/raffles", async (HttpRequest req) =>
     return CreateRaffleForChannel(u.ChannelId, body);
 });
 
-app.MapPost("/twitch/raffles/{id:guid}/enter", (Guid id, HttpRequest req) =>
+app.MapPost("/twitch/raffles/{id:guid}/enter", async (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    RaffleEnterRequest? enterBody = null;
+    try { enterBody = await req.ReadFromJsonAsync<RaffleEnterRequest>(); } catch { /* body optional */ }
     var ch = store.Channel(u.ChannelId);
     var raffle = ch.FindRaffle(id);
     if (raffle == null || raffle.Status != "open") return Results.NotFound(new { error = "no such open raffle" });
+    string? displayName = SanitizeDisplayName(enterBody?.displayName);
     var entry = new RaffleEntry
     {
         UserKey = IdentityKey(u),
         UserId = string.IsNullOrEmpty(u.UserId) ? null : u.UserId,
         OpaqueId = u.OpaqueId,
-        DisplayName = !string.IsNullOrEmpty(u.UserId) ? u.UserId : u.OpaqueId
+        DisplayName = displayName ?? (!string.IsNullOrEmpty(u.UserId) ? u.UserId : u.OpaqueId)
     };
     ch.EnterRaffle(raffle, entry);
     pubsub.Publish(u.ChannelId, new { type = "raffle", raffle = RaffleView.From(raffle) });
@@ -826,12 +839,19 @@ public sealed class VoteRequest
 {
     public int optionIndex { get; set; }
     public int amount { get; set; } = 1; // silver mode: amount to wager (ignored in votes mode)
+    public string? displayName { get; set; }
 }
 
 public sealed class BuyRequest
 {
     public string? actionHash { get; set; }
     public int amount { get; set; } = 1;
+    public string? displayName { get; set; }
+}
+
+public sealed class RaffleEnterRequest
+{
+    public string? displayName { get; set; }
 }
 
 public sealed class GrantRequest
@@ -1948,7 +1968,7 @@ public sealed class ChannelState
         }
     }
 
-    public BuyResult TryBuy(string userId, string actionHash, int amount)
+    public BuyResult TryBuy(string userId, string actionHash, int amount, string? displayName = null)
     {
         lock (_lock)
         {
@@ -1980,7 +2000,7 @@ public sealed class ChannelState
             PersistBalance(userId);
             _lastGlobalBuyUtc[actionHash] = now;
             _lastLocalBuyUtc[localKey] = now;
-            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = userId }); // persisted enqueue
+            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId }); // persisted enqueue; mod binds colonists to this identity
             return BuyResult.Success(newBalance);
         }
     }

@@ -96,6 +96,32 @@ namespace ColonyCast
                 b.opaqueId = row.opaqueId;
                 b.displayName = row.displayName;
                 b.boundSource = row.boundSource;
+                if (b.IsBound) RenamePawnToLogin(row.thingId, b.displayName);
+            }
+        }
+
+        private static bool IsPlausibleLogin(string s)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length > 25) return false;
+            if (long.TryParse(s, out _)) return false;
+            if (s.Length > 1 && s[0] == 'U' && s.Skip(1).All(char.IsDigit)) return false; // opaque id, not a name
+            return s.All(c => char.IsLetterOrDigit(c) || c == '_');
+        }
+
+        // When a binding arrives from the server (raffle win / manual rebind), reflect
+        // the viewer's Twitch login as the pawn's nickname so the colony sees who owns whom.
+        private static void RenamePawnToLogin(string thingId, string login)
+        {
+            if (!IsPlausibleLogin(login)) return;
+            Pawn pawn = null;
+            var map = Find.CurrentMap;
+            if (map != null)
+                pawn = map.mapPawns.AllPawnsSpawned.FirstOrDefault(p => p.ThingID == thingId);
+            if (pawn == null)
+                pawn = Find.World?.worldPawns?.AllPawnsAlive.FirstOrDefault(p => p.ThingID == thingId);
+            if (pawn?.Name is NameTriple nt && nt.Nick != login)
+            {
+                pawn.Name = new NameTriple(nt.First, login, nt.Last);
             }
         }
 
