@@ -47,7 +47,55 @@
       <div id="storeMsg" class="muted"></div>
     </section>
 
+    <section id="adminView" class="view" hidden>
+      <div class="admin-block">
+        <strong>Current poll</strong>
+        <div id="adminPollStatus" class="muted">Loading…</div>
+        <div class="admin-actions">
+          <button type="button" id="adminCloseBtn" class="admin-btn" disabled>Close &amp; run winner</button>
+          <button type="button" id="adminCancelBtn" class="admin-btn danger" disabled>Cancel poll</button>
+        </div>
+      </div>
+
+      <div class="admin-block">
+        <strong>Create a poll</strong>
+        <label class="admin-label">Question
+          <input id="adminQuestion" type="text" value="What happens next?" />
+        </label>
+        <div id="adminOptions"></div>
+        <button type="button" id="adminAddOptionBtn" class="admin-btn ghost">Add option</button>
+        <div class="admin-row">
+          <label>Duration
+            <select id="adminDurationSel">
+              <option value="0">Manual</option>
+              <option value="30">30 sec</option>
+              <option value="60" selected>60 sec</option>
+              <option value="120">2 min</option>
+              <option value="300">5 min</option>
+              <option value="custom">Custom…</option>
+            </select>
+            <input id="adminDurationCustom" type="number" min="1" max="3600" placeholder="seconds" style="width:86px;display:none" />
+          </label>
+          <span class="seg">
+            <label><input type="radio" name="adminMode" value="votes" checked /><span>Votes</span></label>
+            <label><input type="radio" name="adminMode" value="silver" /><span>Silver</span></label>
+          </span>
+        </div>
+        <button type="button" id="adminCreateBtn" class="admin-btn primary">Create poll</button>
+        <div id="adminCreateMsg" class="muted"></div>
+      </div>
+
+      <div class="admin-block" id="adminPairingBlock">
+        <strong>Mod pairing</strong>
+        <div class="muted">Paste into the mod settings (server URL is second line).</div>
+        <pre id="adminPairSecret">—</pre>
+        <div>Server URL: <code id="adminServerUrl">—</code></div>
+        <button type="button" id="adminCopyBtn" class="admin-btn ghost">Copy secret</button>
+      </div>
+    </section>
+
     <div class="window-footer">
+      <button type="button" id="adminBtn" class="admin-toggle" aria-label="Administration" title="Administration" hidden></button>
       <button type="button" id="tabVotes" class="tab active">Votes</button>
       <button type="button" id="tabStore" class="tab">Store</button>
     </div>

@@ -59,6 +59,41 @@ button { font-family: var(--cc-font); }
 }
 .tab:hover { color: var(--cc-text); }
 .tab.active { background: var(--cc-accent-dim); color: #fff; }
+/* Administration: round shield toggle at the footer's left edge (privileged roles only) */
+.admin-toggle {
+  margin-right: auto; width: 36px; height: 36px; flex: none; border-radius: 50%;
+  border: 1px solid var(--cc-border); background: var(--cc-panel-3) url('shield.svg') center / 21px no-repeat;
+  cursor: pointer; transition: border-color .12s ease, background-color .12s ease;
+}
+.admin-toggle[hidden] { display: none; }
+.admin-toggle:hover { border-color: var(--cc-accent); }
+.admin-toggle.active { background-color: var(--cc-accent-dim); border-color: var(--cc-accent); }
+
+.admin-block { background: var(--cc-panel-2); border: 1px solid var(--cc-border-soft); border-radius: var(--cc-radius); padding: 12px; margin-bottom: 12px; }
+.admin-block strong { display: block; margin-bottom: 8px; }
+.admin-label { display: block; font-size: 12px; color: var(--cc-muted); margin-bottom: 8px; }
+.admin-label input { width: 100%; box-sizing: border-box; margin-top: 4px; }
+.admin-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.admin-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 10px 0; font-size: 12px; color: var(--cc-muted); }
+.admin-row select, .admin-row input[type="number"] { margin-left: 6px; }
+.admin-row .seg { display: inline-flex; background: var(--cc-bg); border: 1px solid var(--cc-border); border-radius: 999px; padding: 3px; gap: 3px; }
+.admin-row .seg label { margin: 0; cursor: pointer; }
+.admin-row .seg input { display: none; }
+.admin-row .seg span { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 12px; color: var(--cc-muted); font-weight: 600; }
+.admin-row .seg input:checked + span { background: var(--cc-accent); color: #fff; }
+.admin-btn {
+  background: linear-gradient(180deg, var(--cc-accent-hover), var(--cc-accent)); color: #fff;
+  border: 0; border-radius: 999px; padding: 8px 14px; font-weight: 700; font-size: 13px; cursor: pointer;
+  font-family: var(--cc-font);
+}
+.admin-btn:hover:not(:disabled) { filter: brightness(1.12); }
+.admin-btn:disabled { background: #2c3a4f; color: var(--cc-muted); cursor: default; }
+.admin-btn.danger { background: #5e2a33; }
+.admin-btn.ghost { background: var(--cc-panel-3); border: 1px solid var(--cc-border); }
+.admin-opt-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.admin-opt-row select { flex: 1; min-width: 0; }
+.admin-opt-remove { flex: none; padding: 7px 10px; }
+
 .logo-btn {
   width: 34px; height: 34px; margin-left: 6px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--cc-border); background: var(--cc-panel-3) url('logo.svg') center / 26px no-repeat;
