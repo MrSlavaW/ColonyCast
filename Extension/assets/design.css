@@ -112,6 +112,8 @@
 .seg span { display: inline-block; padding: 6px 14px; border-radius: 999px; font-size: 13px; color: var(--cc-muted); }
 .seg input:checked + span { background: var(--cc-accent); color: #fff; font-weight: 700; }
 .row-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: end; margin: 12px 0; }
+.controls-stack { display: flex; flex-direction: column; gap: 10px; margin: 12px 0; }
+.controls-stack .row-controls { margin: 0; }
 .row-controls label { color: var(--cc-muted); font-size: 12px; }
 .row-controls select, .row-controls input[type="number"] { margin-left: 6px; }
 

@@ -21,33 +21,37 @@
     <div id="optionRows"></div>
     <button type="button" id="addOptionBtn">Add option</button>
 
-    <div class="row-controls">
-      <label>Duration
-        <select id="durationSel">
-          <option value="0">Manual</option>
-          <option value="30">30 sec</option>
-          <option value="60" selected>60 sec</option>
-          <option value="120">2 min</option>
-          <option value="300">5 min</option>
-          <option value="custom">Custom…</option>
-        </select>
-        <input id="durationCustom" type="number" min="1" max="3600" placeholder="seconds"
-               style="width:96px;display:none" />
-      </label>
-      <span class="seg" role="radiogroup" aria-label="Poll mode">
-        <label><input type="radio" name="pollMode" value="votes" checked /><span>Votes</span></label>
-        <label><input type="radio" name="pollMode" value="silver" /><span>Silver wager</span></label>
-      </span>
-      <label>Min. votes / silver
-        <input id="minVotes" type="number" min="0" value="0" style="width:72px" />
-      </label>
-      <label>On tie
-        <select id="tieSel">
-          <option value="none" selected>Nothing</option>
-          <option value="random">Random winner</option>
-          <option value="all">All tied options</option>
-        </select>
-      </label>
+    <div class="controls-stack">
+      <div class="row-controls">
+        <label>Duration
+          <select id="durationSel">
+            <option value="0">Manual</option>
+            <option value="30">30 sec</option>
+            <option value="60" selected>60 sec</option>
+            <option value="120">2 min</option>
+            <option value="300">5 min</option>
+            <option value="custom">Custom…</option>
+          </select>
+          <input id="durationCustom" type="number" min="1" max="3600" placeholder="seconds"
+                 style="width:96px;display:none" />
+        </label>
+      </div>
+      <div class="row-controls">
+        <span class="seg" role="radiogroup" aria-label="Poll mode">
+          <label><input type="radio" name="pollMode" value="votes" checked /><span>Votes</span></label>
+          <label><input type="radio" name="pollMode" value="silver" /><span>Silver wager</span></label>
+        </span>
+        <label>Min. votes / silver
+          <input id="minVotes" type="number" min="0" value="0" style="width:72px" />
+        </label>
+        <label>On tie
+          <select id="tieSel">
+            <option value="none" selected>Nothing</option>
+            <option value="random">Random winner</option>
+            <option value="all">All tied options</option>
+          </select>
+        </label>
+      </div>
     </div>
 
     <p>
