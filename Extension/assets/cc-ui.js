@@ -458,7 +458,7 @@ window.ColonyCastUI = (function () {
     }
 
     function renderFavChips() {
-      if (!opts.favChipsEl) return;
+      if (!opts.favChipsEl) return; // chips row removed from forms; favourites live in the picker filter
       opts.favChipsEl.innerHTML = '';
       if (!favourites.length) return;
       var label = document.createElement('span');
