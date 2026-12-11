@@ -138,6 +138,16 @@
 
   function loadAdmin() {
     loadAdminStatus();
+    var rosterBlock = document.getElementById('adminRosterBlock');
+    var rosterCheckbox = document.getElementById('adminRosterVisible');
+    var rosterIsBroadcaster = window.ColonyCast.state.role === 'broadcaster';
+    rosterBlock.style.display = rosterIsBroadcaster ? '' : 'none';
+    if (rosterIsBroadcaster && ready()) {
+      authFetch('/twitch/colonists')
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+        .then(function (data) { rosterCheckbox.checked = !!data.publicRoster; })
+        .catch(function () { /* keep last known state */ });
+    }
     var pairingBlock = document.getElementById('adminPairingBlock');
     var isBroadcaster = window.ColonyCast.state.role === 'broadcaster';
     pairingBlock.style.display = isBroadcaster ? '' : 'none';
@@ -180,6 +190,29 @@
       loadAdminStatus();
       polls.load();
     }
+  });
+
+  document.getElementById('adminRosterVisible').addEventListener('change', function () {
+    var checkbox = this;
+    var msgEl = document.getElementById('adminRosterMsg');
+    if (!ready()) return;
+    authFetch('/twitch/colonists/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ publicRoster: checkbox.checked })
+    })
+      .then(function (r) {
+        return r.json().then(function (d) { return { ok: r.ok, d: d }; });
+      })
+      .then(function (res) {
+        if (!res.ok) throw new Error(res.d.error || 'save failed');
+        msgEl.textContent = checkbox.checked ? 'Roster is visible to viewers.' : 'Roster is hidden from viewers.';
+        colonistsWidget.load();
+      })
+      .catch(function (err) {
+        checkbox.checked = !checkbox.checked; // revert to server state
+        msgEl.textContent = 'Failed to save: ' + err.message;
+      });
   });
 
   document.getElementById('adminCopyBtn').addEventListener('click', function () {

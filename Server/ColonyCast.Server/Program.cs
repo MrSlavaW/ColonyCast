@@ -219,7 +219,7 @@ app.MapGet("/twitch/whoami", (HttpRequest req) =>
 app.MapGet("/twitch/pairing", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (u.Role != "broadcaster") return Results.Forbid();
+    if (u.Role != "broadcaster") return Results.Json(new { error = "forbidden" }, statusCode: 403);
     string secret = store.GetOrCreatePairingSecret(u.ChannelId);
     return Results.Ok(new { channel_id = u.ChannelId, modSecret = secret, serverUrl = $"{req.Scheme}://{req.Host}/" });
 });
@@ -284,7 +284,7 @@ app.MapGet("/twitch/polls/current", (HttpRequest req) =>
 app.MapPost("/twitch/polls", async (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (!IsPrivileged(u)) return Results.Forbid();
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
     if (SessionGate(u.ChannelId) is { } gate) return gate;
     var body = await req.ReadFromJsonAsync<CreatePollRequest>();
     if (body == null || string.IsNullOrWhiteSpace(body.question) || body.options == null || body.options.Count < 2)
@@ -325,7 +325,7 @@ app.MapPost("/twitch/polls/{id:guid}/vote", async (Guid id, HttpRequest req) =>
 app.MapPost("/twitch/polls/{id:guid}/close", (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (!IsPrivileged(u)) return Results.Forbid();
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
     var ch = store.Channel(u.ChannelId);
     var poll = ch.FindPoll(id);
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
@@ -337,7 +337,7 @@ app.MapPost("/twitch/polls/{id:guid}/close", (Guid id, HttpRequest req) =>
 app.MapPost("/twitch/polls/{id:guid}/cancel", (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (!IsPrivileged(u)) return Results.Forbid();
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
     var ch = store.Channel(u.ChannelId);
     var poll = ch.FindPoll(id);
     if (poll == null || !poll.Open) return Results.NotFound(new { error = "no such open poll" });
@@ -488,7 +488,7 @@ app.MapGet("/twitch/colonists", (HttpRequest req) =>
 app.MapPost("/twitch/colonists/settings", async (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (u.Role != "broadcaster") return Results.Forbid();
+    if (u.Role != "broadcaster") return Results.Json(new { error = "forbidden" }, statusCode: 403);
     var body = await req.ReadFromJsonAsync<ColonistSettingsRequest>();
     if (body == null) return Results.BadRequest(new { error = "publicRoster required" });
     store.Channel(u.ChannelId).PublicRoster = body.publicRoster;
@@ -508,7 +508,7 @@ app.MapPost("/raffles", async (HttpRequest req) =>
 app.MapPost("/twitch/raffles", async (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (!IsPrivileged(u)) return Results.Forbid();
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
     var body = await req.ReadFromJsonAsync<CreateRaffleRequest>();
     if (body == null) return Results.BadRequest(new { error = "body required" });
     return CreateRaffleForChannel(u.ChannelId, body);
@@ -551,7 +551,7 @@ app.MapPost("/twitch/raffles/{id:guid}/leave", (Guid id, HttpRequest req) =>
 app.MapPost("/twitch/raffles/{id:guid}/close", (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (!IsPrivileged(u)) return Results.Forbid();
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
     var ch = store.Channel(u.ChannelId);
     var raffle = ch.DrawRaffle(id);
     if (raffle == null) return Results.NotFound(new { error = "raffle not found" });
@@ -562,7 +562,7 @@ app.MapPost("/twitch/raffles/{id:guid}/close", (Guid id, HttpRequest req) =>
 app.MapPost("/twitch/raffles/{id:guid}/cancel", (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
-    if (!IsPrivileged(u)) return Results.Forbid();
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
     var ch = store.Channel(u.ChannelId);
     var raffle = ch.CancelRaffle(id);
     if (raffle == null) return Results.NotFound(new { error = "raffle not found" });
