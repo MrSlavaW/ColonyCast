@@ -280,6 +280,11 @@ Server/**/obj/
 # ColonyCast dev server database
 colonycast.db*
 
+# Secrets / local env / release archives
+.env
+*.zip
+*.pak
+
 
 # Generated mod Textures output (source in Source/ColonyCast/Textures)
 /Textures/
