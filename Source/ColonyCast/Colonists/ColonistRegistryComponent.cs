@@ -235,7 +235,7 @@ namespace ColonyCast
         }
 
         // Full in-game trait tooltip text: degree description + stat effects.
-        private static string TraitFullDescription(RimWorld.Trait t)
+        private static string TraitFullDescription(RimWorld.Trait t, Pawn p)
         {
             var parts = new List<string>();
             var dd = t.CurrentData;
@@ -260,7 +260,46 @@ namespace ColonyCast
                 }
             }
             if (parts.Count == 0 && !string.IsNullOrEmpty(t.def?.description)) parts.Add(t.def.description);
-            return parts.Count > 0 ? string.Join("\n", parts) : null;
+            return parts.Count > 0 ? ResolvePawnPlaceholders(string.Join("\n", parts), p) : null;
+        }
+
+        // RimWorld trait texts contain [PAWN_*] placeholders resolved only by
+        // the in-game character card; resolve the common ones for the webclient.
+        private static string ResolvePawnPlaceholders(string text, Pawn p)
+        {
+            if (string.IsNullOrEmpty(text) || p == null) return text;
+            string nameDef = p.Name?.ToStringShort ?? p.LabelShort;
+            string firstName = p.Name is NameTriple nt ? nt.First : nameDef;
+            bool female = p.gender == Gender.Female;
+            string pronoun = female ? "she" : "he";
+            string possessive = female ? "her" : "his";
+            string objective = female ? "her" : "him";
+
+            text = System.Text.RegularExpressions.Regex.Replace(text,
+                @"\[(PAWN_[A-Za-z]+)\]",
+                m =>
+                {
+                    string token = m.Groups[1].Value;
+                    string value;
+                    switch (token)
+                    {
+                        case "PAWN_possessive": value = possessive; break;
+                        case "PAWN_objective": value = objective; break;
+                        case "PAWN_pronoun": value = pronoun; break;
+                        case "PAWN_firstname": value = firstName; break;
+                        case "PAWN_age": value = ((int)p.ageTracker.AgeBiologicalYears).ToString(); break;
+                        case "PAWN_label": value = p.LabelShort; break;
+                        default: value = nameDef; break; // nameDef/nameIndef/name/unknown
+                    }
+                    int i = m.Index;
+                    bool sentenceStart = i == 0 ||
+                        (i >= 2 && text[i - 1] == ' ' && (text[i - 2] == '.' || text[i - 2] == '\n')) ||
+                        (i >= 1 && text[i - 1] == '\n');
+                    if (sentenceStart && value.Length > 0 && char.IsLetter(value[0]))
+                        value = char.ToUpperInvariant(value[0]) + value.Substring(1);
+                    return value;
+                });
+            return text;
         }
 
         // Vanilla character-card snapshot for the webclient profile view.
@@ -285,7 +324,7 @@ namespace ColonyCast
                     {
                         string label = t.LabelCap;
                         if (!string.IsNullOrEmpty(label))
-                            prof.traits.Add(new ProfileTrait { label = label, description = TraitFullDescription(t) });
+                            prof.traits.Add(new ProfileTrait { label = label, description = TraitFullDescription(t, p) });
                     }
                 }
                 foreach (var wt in DefDatabase<WorkTypeDef>.AllDefs)
@@ -294,6 +333,8 @@ namespace ColonyCast
                     {
                         string label = !string.IsNullOrEmpty(wt.labelShort) ? wt.labelShort
                             : !string.IsNullOrEmpty(wt.label) ? wt.label : wt.defName;
+                        if (!string.IsNullOrEmpty(label))
+                            label = char.ToUpperInvariant(label[0]) + label.Substring(1);
                         prof.incapableOf.Add(label);
                     }
                 }
