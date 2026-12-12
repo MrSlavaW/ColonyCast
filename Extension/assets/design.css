@@ -250,7 +250,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-pawn-wrap { display: flex; gap: 8px; margin-bottom: 12px; align-items: stretch; }
 .cc-pawn-card {
   position: relative; flex: 1; min-width: 0; background: var(--cc-panel-2); border: 1px solid var(--cc-accent);
-  border-radius: var(--cc-radius); padding: 12px;
+  border-radius: var(--cc-radius); padding: 12px; box-sizing: border-box;
 }
 .cc-pawn-main { min-width: 0; }
 .cc-pawn-strip {
