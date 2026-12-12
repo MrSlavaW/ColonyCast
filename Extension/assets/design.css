@@ -270,6 +270,17 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-pawn-tab-close { margin-top: auto; }
 .cc-incap-chip { border-color: rgba(220, 90, 90, .45); color: #e8a0a0; }
 .cc-skill-flame { flex: none; width: 18px; text-align: center; }
+.cc-health-conds {
+  max-height: 190px; overflow-y: auto; padding-right: 4px;
+  scrollbar-width: thin; scrollbar-color: #3a4a63 transparent;
+}
+.cc-health-conds::-webkit-scrollbar { width: 8px; }
+.cc-health-conds::-webkit-scrollbar-thumb { background: #3a4a63; border-radius: 4px; }
+.cc-cond-row { display: flex; align-items: center; gap: 8px; font-size: 12px; margin-bottom: 4px; }
+.cc-cond-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-cond-bar { flex: none; width: 64px; height: 6px; background: rgba(255,255,255,.10); border-radius: 3px; overflow: hidden; }
+.cc-cond-bar i { display: block; height: 100%; }
+.cc-cond-pct { flex: none; width: 36px; text-align: right; font-weight: 700; }
 .cc-flame { vertical-align: -2px; }
 .cc-pawn-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .cc-pawn-avatar {

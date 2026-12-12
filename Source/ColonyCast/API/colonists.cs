@@ -43,12 +43,22 @@ namespace ColonyCast
     {
         public int painPct { get; set; }
         public int consciousnessPct { get; set; }
+        public int bleedingPct { get; set; }
+        public List<ProfileCapacity> capacities { get; set; }
         public List<ProfileCondition> conditions { get; set; }
+    }
+
+    public class ProfileCapacity
+    {
+        public string defName { get; set; }
+        public string label { get; set; }
+        public int pct { get; set; }
     }
 
     public class ProfileCondition
     {
         public string label { get; set; }
+        public string part { get; set; }
         public int severityPct { get; set; }
     }
 

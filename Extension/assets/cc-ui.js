@@ -1159,14 +1159,68 @@ window.ColonyCastUI = (function () {
         main.appendChild(none);
       } else if (cardTab === 'health') {
         if (profile.health) {
-          var conds = (profile.health.conditions || []).map(function (x) {
-            return x.severityPct > 0 ? x.label + ' (' + x.severityPct + '%)' : x.label;
-          });
           main.appendChild(pawnSection('Health', [
             ['Pain', (profile.health.painPct || 0) + '%'],
-            ['Consciousness', (profile.health.consciousnessPct != null ? profile.health.consciousnessPct + '%' : '—')],
-            ['Conditions', conds.length ? conds.join(', ') : 'None']
+            ['Bleeding', (profile.health.bleedingPct || 0) + '%']
           ]));
+          var capSec = pawnSection('Capacities', []);
+          (profile.health.capacities || []).forEach(function (cap) {
+            var pct = cap.pct != null ? cap.pct : 0;
+            var row = document.createElement('div');
+            row.className = 'cc-skill-row';
+            var lab = document.createElement('span');
+            lab.className = 'cc-skill-label';
+            lab.textContent = displayName(cap.label || cap.defName || '');
+            row.appendChild(lab);
+            var bar = document.createElement('div');
+            bar.className = 'cc-skill-bar';
+            var fill = document.createElement('i');
+            fill.style.width = Math.min(100, Math.max(0, pct)) + '%';
+            fill.style.background = pct >= 90 ? '#7fae7a' : pct >= 50 ? '#c9a13b' : '#c9554a';
+            bar.appendChild(fill);
+            row.appendChild(bar);
+            var lvl = document.createElement('span');
+            lvl.className = 'cc-skill-level cc-cond-pct';
+            lvl.textContent = pct + '%';
+            row.appendChild(lvl);
+            capSec.appendChild(row);
+          });
+          main.appendChild(capSec);
+
+          var condSec = pawnSection('Conditions', []);
+          var condList = document.createElement('div');
+          condList.className = 'cc-health-conds';
+          var conds = profile.health.conditions || [];
+          if (!conds.length) {
+            var none2 = document.createElement('div');
+            none2.className = 'muted';
+            none2.textContent = 'None';
+            condList.appendChild(none2);
+          }
+          conds.forEach(function (x) {
+            var row = document.createElement('div');
+            row.className = 'cc-cond-row';
+            var lab = document.createElement('span');
+            lab.className = 'cc-cond-label';
+            lab.textContent = x.label + (x.part ? ' · ' + x.part : '');
+            lab.title = lab.textContent;
+            row.appendChild(lab);
+            var bar = document.createElement('div');
+            bar.className = 'cc-cond-bar';
+            var fill = document.createElement('i');
+            var sev = x.severityPct || 0;
+            fill.style.width = Math.min(100, Math.max(0, sev)) + '%';
+            fill.style.background = sev >= 50 ? '#c9554a' : sev >= 25 ? '#c9a13b' : '#8fa3bf';
+            bar.appendChild(fill);
+            row.appendChild(bar);
+            var pctEl = document.createElement('span');
+            pctEl.className = 'cc-cond-pct';
+            pctEl.textContent = sev + '%';
+            row.appendChild(pctEl);
+            condList.appendChild(row);
+          });
+          condSec.appendChild(condList);
+          main.appendChild(condSec);
         } else {
           var noHealth = document.createElement('div');
           noHealth.className = 'muted';

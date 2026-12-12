@@ -277,20 +277,37 @@ namespace ColonyCast
                         });
                     }
                 }
-                var health = new ProfileHealth { conditions = new List<ProfileCondition>() };
+                var health = new ProfileHealth
+                {
+                    conditions = new List<ProfileCondition>(),
+                    capacities = new List<ProfileCapacity>()
+                };
                 if (p.health?.hediffSet != null)
                 {
                     health.painPct = (int)Math.Round(p.health.hediffSet.PainTotal * 100f);
                     float cons = p.health.capacities.GetLevel(PawnCapacityDefOf.Consciousness);
                     health.consciousnessPct = (int)Math.Round(Mathf.Clamp01(cons) * 100f);
+                    foreach (var capDef in DefDatabase<PawnCapacityDef>.AllDefs)
+                    {
+                        float lvl = p.health.capacities.GetLevel(capDef);
+                        health.capacities.Add(new ProfileCapacity
+                        {
+                            defName = capDef.defName,
+                            label = capDef.label,
+                            pct = (int)Math.Round(Mathf.Clamp01(lvl) * 100f)
+                        });
+                    }
                     foreach (var h in p.health.hediffSet.hediffs)
                     {
                         if (h.def == null) continue;
+                        if (h.def == HediffDefOf.BloodLoss)
+                            health.bleedingPct = (int)Math.Round(h.Severity * 100f);
                         string label = h.LabelCap;
                         if (string.IsNullOrEmpty(label)) continue;
                         health.conditions.Add(new ProfileCondition
                         {
                             label = label,
+                            part = h.Part?.def?.label,
                             severityPct = (int)Math.Round(h.Severity * 100f)
                         });
                     }
