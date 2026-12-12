@@ -22,6 +22,16 @@ namespace ColonyCast
         private string raffleFeedbackText;
         private bool showArchived;
 
+        // Manual rebinding editor state (per selected pawn).
+        private string rebindThingId;
+        private bool rebindEditorOpen;
+        private string rebindText = "";
+        private string rebindFeedback;
+        private List<ViewerEntry> knownViewers;
+        private DateTime viewersFetchedUtc = DateTime.MinValue;
+        private volatile List<ViewerEntry> pendingViewers;
+        private volatile bool viewersFetchFailed;
+
         public override Vector2 RequestedTabSize => new Vector2(860f, 580f);
 
         private static Color StatusColor(out string label)
@@ -266,6 +276,18 @@ namespace ColonyCast
                 : "Not bound";
         }
 
+        private void FetchViewersIfStale()
+        {
+            if (pendingViewers != null) return;
+            if (knownViewers != null && DateTime.UtcNow - viewersFetchedUtc < TimeSpan.FromSeconds(30)) return;
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                var v = ColonyCastAPI.GetViewers();
+                viewersFetchFailed = v == null;
+                pendingViewers = v ?? new List<ViewerEntry>();
+            });
+        }
+
         private void DrawPawnDetails(Rect inRect, string thingId, ColonistRegistryComponent registry,
             Dictionary<string, Pawn> pawnById, Dictionary<string, Pawn> corpsePawnById)
         {
@@ -303,6 +325,110 @@ namespace ColonyCast
             Widgets.Label(new Rect(x0, y, inRect.width, 22f), "Bound to: " + bound);
             y += 30f;
 
+            // --- Manual binding (C4) ---
+            if (rebindThingId != thingId)
+            {
+                rebindThingId = thingId;
+                rebindEditorOpen = false;
+                rebindText = "";
+                rebindFeedback = null;
+                knownViewers = null;
+                pendingViewers = null;
+                viewersFetchedUtc = DateTime.MinValue;
+            }
+            if (pendingViewers != null)
+            {
+                knownViewers = pendingViewers;
+                pendingViewers = null;
+                viewersFetchedUtc = DateTime.UtcNow;
+                if (viewersFetchFailed) rebindFeedback = "Known viewers failed to load (server unreachable?).";
+            }
+
+            bool isBound = binding != null && binding.IsBound;
+            if (Widgets.ButtonText(new Rect(x0, y, 150f, 28f), isBound ? "Rebind…" : "Bind to viewer…"))
+            {
+                rebindEditorOpen = !rebindEditorOpen;
+                if (rebindEditorOpen) FetchViewersIfStale();
+            }
+            float bx = x0 + 158f;
+            if (isBound && Widgets.ButtonText(new Rect(bx, y, 90f, 28f), "Unbind"))
+            {
+                bool ok = ColonyCastAPI.UnbindColonist(thingId);
+                if (ok)
+                {
+                    registry?.ClearBindingLocal(thingId);
+                    rebindFeedback = "Binding removed.";
+                }
+                else rebindFeedback = "Unbind failed (server unreachable?).";
+            }
+            bx += 98f;
+            if (binding != null && binding.status != "archived" && (shown == null || shown.Dead) &&
+                Widgets.ButtonText(new Rect(bx, y, 130f, 28f), "Archive record"))
+            {
+                var row = ColonyCastAPI.ArchiveColonist(thingId);
+                if (row != null)
+                {
+                    registry?.ApplyRowLocally(row);
+                    rebindFeedback = "Record archived.";
+                }
+                else rebindFeedback = "Archive failed (server unreachable?).";
+            }
+            y += 36f;
+
+            if (rebindEditorOpen)
+            {
+                float fieldW = inRect.width - 118f;
+                rebindText = Widgets.TextField(new Rect(x0, y, fieldW, 28f), rebindText, 25);
+                if (Widgets.ButtonText(new Rect(x0 + fieldW + 8f, y, 110f, 28f), "Confirm bind"))
+                {
+                    string login = (rebindText ?? "").Trim().TrimStart('@');
+                    if (string.IsNullOrEmpty(login))
+                    {
+                        rebindFeedback = "Enter a Twitch username first.";
+                    }
+                    else
+                    {
+                        var row = ColonyCastAPI.BindByLogin(thingId, login);
+                        if (row != null)
+                        {
+                            registry?.ApplyRowLocally(row);
+                            rebindFeedback = "Bound to " + (row.displayName ?? login) + ".";
+                            rebindEditorOpen = false;
+                        }
+                        else rebindFeedback = "Bind failed: user not found or server unavailable (see log).";
+                    }
+                }
+                y += 36f;
+
+                if (knownViewers != null && knownViewers.Count > 0)
+                {
+                    Widgets.Label(new Rect(x0, y, inRect.width, 20f), "Known viewers (click to fill):");
+                    y += 22f;
+                    int shownCount = 0;
+                    foreach (var v in knownViewers)
+                    {
+                        if (shownCount >= 6) break;
+                        if (Widgets.ButtonText(new Rect(x0, y, inRect.width, 24f), v.Label()))
+                        {
+                            rebindText = !string.IsNullOrEmpty(v.displayName) ? v.displayName : (v.userId ?? v.opaqueId ?? "");
+                        }
+                        y += 27f;
+                        shownCount++;
+                    }
+                }
+                else
+                {
+                    Widgets.Label(new Rect(x0, y, inRect.width, 20f), "No known viewers yet — type a Twitch username.");
+                    y += 24f;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(rebindFeedback))
+            {
+                Widgets.Label(new Rect(x0, y, inRect.width, 40f), rebindFeedback);
+                y += 44f;
+            }
+
             if (shown != null && !shown.Dead)
             {
                 if (Widgets.ButtonText(new Rect(x0, y, 190f, 32f), "Start raffle (2 min)"))
@@ -322,8 +448,7 @@ namespace ColonyCast
                 }
             }
 
-            Widgets.Label(new Rect(x0, y, inRect.width, 44f),
-                "Manual rebinding arrives in the next update.");
+            // (manual binding UI rendered above, under the "Bound to" line)
 
             if (Widgets.ButtonText(new Rect(x0, inRect.y + inRect.height - 34f, 110f, 28f), "Close"))
             {

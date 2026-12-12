@@ -23,8 +23,20 @@
   function authFetch(path, options) { return window.ColonyCast.authFetch(path, options); }
   function ready() { return window.ColonyCast && window.ColonyCast.state.ready; }
 
+  // Presence ping: lets the mod's manual-bind picker list viewers who
+  // actually opened this menu (server tags it with the current stream session).
+  function pingPresence() {
+    if (!ready()) return;
+    authFetch('/twitch/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: window.ColonyCast.state.displayName })
+    }).catch(function () { /* presence is best-effort */ });
+  }
+
   function openWindow() {
     win.hidden = false;
+    pingPresence();
     polls.load();
     store.load();
   }

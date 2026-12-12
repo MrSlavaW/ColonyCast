@@ -93,6 +93,12 @@
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
+          // Presence ping for the mod's manual-bind viewer list (best-effort).
+          window.ColonyCast.authFetch('/twitch/presence', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ displayName: window.ColonyCast.state.displayName })
+          }).catch(function () { /* presence is best-effort */ });
           polls.start(5000);
           store.start(15000);
           colonistsWidget.start(15000);

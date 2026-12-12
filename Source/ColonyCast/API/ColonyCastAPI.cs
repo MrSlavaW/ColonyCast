@@ -310,6 +310,57 @@ namespace ColonyCast
             });
         }
 
+        // Manual bind by typed Twitch login; server resolves login -> user_id.
+        public static ColonistRow BindByLogin(string thingId, string login)
+        {
+            var resp = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "colonists/bind-by-login"))
+                {
+                    request.Content = JsonBody(new BindByLoginRequest { thingId = thingId, login = login });
+                    return await SendJsonAsync<ColonistRowResponse>(request).ConfigureAwait(false);
+                }
+            });
+            return resp?.colonist;
+        }
+
+        public static bool UnbindColonist(string thingId)
+        {
+            return Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "colonists/unbind"))
+                {
+                    request.Content = JsonBody(new ColonistThingRequest { thingId = thingId });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+        }
+
+        public static ColonistRow ArchiveColonist(string thingId)
+        {
+            var resp = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "colonists/archive"))
+                {
+                    request.Content = JsonBody(new ColonistThingRequest { thingId = thingId });
+                    return await SendJsonAsync<ColonistRowResponse>(request).ConfigureAwait(false);
+                }
+            });
+            return resp?.colonist;
+        }
+
+        public static List<ViewerEntry> GetViewers()
+        {
+            var resp = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Get, "colonists/viewers"))
+                {
+                    return await SendJsonAsync<ViewersResponse>(request).ConfigureAwait(false);
+                }
+            });
+            return resp?.viewers;
+        }
+
         public static bool CreateRaffle(string thingId, int durationSeconds)
         {
             return Run(async () =>

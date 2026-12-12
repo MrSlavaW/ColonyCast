@@ -52,6 +52,43 @@ namespace ColonyCast
         public string source { get; set; }
     }
 
+    public class BindByLoginRequest
+    {
+        public string thingId { get; set; }
+        public string login { get; set; }
+    }
+
+    public class ColonistThingRequest
+    {
+        public string thingId { get; set; }
+    }
+
+    public class ColonistRowResponse
+    {
+        public ColonistRow colonist { get; set; }
+    }
+
+    public class ViewerEntry
+    {
+        public string userId { get; set; }
+        public string opaqueId { get; set; }
+        public string displayName { get; set; }
+        public string lastOpenUtc { get; set; }
+        public bool openedCurrentStream { get; set; }
+
+        public string Label()
+        {
+            string name = !string.IsNullOrEmpty(displayName) ? displayName
+                : !string.IsNullOrEmpty(userId) ? userId : opaqueId;
+            return openedCurrentStream ? name + " (this stream)" : name;
+        }
+    }
+
+    public class ViewersResponse
+    {
+        public List<ViewerEntry> viewers { get; set; }
+    }
+
     public class ColonistListResponse
     {
         public int synced { get; set; }

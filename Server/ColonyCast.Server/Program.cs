@@ -476,6 +476,56 @@ app.MapPost("/colonists/unbind", async (HttpRequest req) =>
     return Results.Ok(new { success = true });
 });
 
+// Manual bind by typed Twitch login: resolve login -> user_id via Helix, then
+// bind with the real id (a displayName-only binding would not count as bound).
+app.MapPost("/colonists/bind-by-login", async (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<BindByLoginRequest>();
+    if (body == null || string.IsNullOrEmpty(body.thingId)) return Results.BadRequest(new { error = "thingId required" });
+    string login = SanitizeDisplayName(body.login?.Trim().TrimStart('@')) ?? "";
+    if (string.IsNullOrEmpty(login)) return Results.BadRequest(new { error = "invalid_login" });
+    var resolver = ServerStore.Identity;
+    if (resolver == null || !resolver.Configured)
+        return Results.Json(new { error = "identity_unavailable", message = "Server has no Twitch app credentials configured." }, statusCode: 503);
+    var resolved = await resolver.ResolveByLoginAsync(login);
+    if (!resolved.available)
+        return Results.Json(new { error = "identity_unavailable", message = "Helix identity lookup unavailable (check app credentials)." }, statusCode: 503);
+    if (string.IsNullOrEmpty(resolved.userId)) return Results.NotFound(new { error = "user_not_found" });
+    var row = store.Channel(chId).BindColonist(body.thingId, resolved.userId, null, resolved.login, "manual");
+    return Results.Ok(new { colonist = row });
+});
+
+app.MapPost("/colonists/archive", async (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<ColonistUnbindRequest>();
+    if (body == null || string.IsNullOrEmpty(body.thingId)) return Results.BadRequest(new { error = "thingId required" });
+    var row = store.Channel(chId).ArchiveColonist(body.thingId);
+    if (row == null) return Results.NotFound(new { error = "unknown_colonist" });
+    return Results.Ok(new { colonist = row });
+});
+
+app.MapGet("/colonists/viewers", (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    return Results.Ok(new { viewers = store.Channel(chId).ListViewers() });
+});
+
+// Viewer presence: extension pings when the viewer opens the ColonyCast menu.
+app.MapPost("/twitch/presence", async (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    PresenceRequest? body = null;
+    try { body = await req.ReadFromJsonAsync<PresenceRequest>(); } catch { /* body optional */ }
+    store.Channel(u.ChannelId).RecordPresence(
+        IdentityKey(u),
+        string.IsNullOrEmpty(u.UserId) ? null : u.UserId,
+        string.IsNullOrEmpty(u.OpaqueId) ? null : u.OpaqueId,
+        SanitizeDisplayName(body?.displayName));
+    return Results.Ok(new { ok = true });
+});
+
 app.MapGet("/twitch/colonists", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
@@ -680,6 +730,42 @@ app.MapGet("/dev/state", (HttpRequest req) =>
         validCount = ch.ValidCount,
         sampleValid = ch.SampleValid(5)
     });
+});
+
+// Stream-session poller: every 60s ask Helix which known channels are live
+// and record started_at per channel, so presence/viewer lists can be scoped
+// to the current stream. Best-effort; failures keep the previous value.
+_ = Task.Run(async () =>
+{
+    var resolver = ServerStore.Identity;
+    if (resolver == null || !resolver.Configured)
+    {
+        Console.WriteLine("[streams] poller disabled (no Twitch app credentials configured).");
+        return;
+    }
+    while (true)
+    {
+        try
+        {
+            var ids = store.KnownChannelIds();
+            for (int i = 0; i < ids.Count; i += 100)
+            {
+                var batch = ids.Skip(i).Take(100).ToList();
+                var live = await resolver.FetchStreamStartedAsync(batch).ConfigureAwait(false);
+                foreach (var id in batch)
+                {
+                    string? started = live.TryGetValue(id, out var s) ? s : null;
+                    var ch = store.Channel(id);
+                    if (ch.StreamStartedAt != started) ch.StreamStartedAt = started;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[streams] poll failed: {ex.Message}");
+        }
+        await Task.Delay(TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+    }
 });
 
 app.Run();
@@ -928,6 +1014,65 @@ public sealed class TwitchIdentityResolver
         return _appToken;
     }
 
+    // Exact login -> (user_id, canonical login), for manual bind-by-username.
+    // available=false means Helix could not be queried at all (no/invalid app
+    // credentials) — callers should surface 503, not "user not found".
+    public async Task<(bool available, string? userId, string? login)> ResolveByLoginAsync(string login)
+    {
+        if (!Configured || string.IsNullOrEmpty(login)) return (false, null, null);
+        string? token = await GetAppTokenAsync().ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token)) return (false, null, null);
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.twitch.tv/helix/users?login=" + Uri.EscapeDataString(login.Trim().TrimStart('@').ToLowerInvariant()));
+        req.Headers.Add("Client-Id", _clientId);
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) return (false, null, null);
+        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var u in data.EnumerateArray())
+            {
+                string? id = u.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                string? lg = u.TryGetProperty("login", out var lgEl) ? lgEl.GetString() : null;
+                if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(lg))
+                {
+                    lock (_lock) _cache[id!] = lg!;
+                    return (true, id!, lg!);
+                }
+            }
+        }
+        return (true, null, null);
+    }
+
+    // Batch live check: channelId -> started_at (ISO) for channels currently
+    // live; channels absent from the result are offline. Empty on any failure.
+    public async Task<Dictionary<string, string>> FetchStreamStartedAsync(IReadOnlyList<string> channelIds)
+    {
+        var result = new Dictionary<string, string>();
+        if (!Configured || channelIds.Count == 0) return result;
+        string? token = await GetAppTokenAsync().ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token)) return result;
+        var query = string.Join("&", channelIds.Select(id => "user_id=" + Uri.EscapeDataString(id)));
+        using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.twitch.tv/helix/streams?" + query);
+        req.Headers.Add("Client-Id", _clientId);
+        req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
+        using var resp = await Http.SendAsync(req).ConfigureAwait(false);
+        if (!resp.IsSuccessStatusCode) return result;
+        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        using var doc = JsonDocument.Parse(body);
+        if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var s in data.EnumerateArray())
+            {
+                string? uid = s.TryGetProperty("user_id", out var uEl) ? uEl.GetString() : null;
+                string? started = s.TryGetProperty("started_at", out var sEl) ? sEl.GetString() : null;
+                if (!string.IsNullOrEmpty(uid) && !string.IsNullOrEmpty(started)) result[uid!] = started!;
+            }
+        }
+        return result;
+    }
+
     private async Task<string?> FetchLoginAsync(string userId)
     {
         string? token = await GetAppTokenAsync().ConfigureAwait(false);
@@ -1080,6 +1225,26 @@ public sealed class ColonistBindRequest
 public sealed class ColonistUnbindRequest
 {
     public string? thingId { get; set; }
+}
+
+public sealed class BindByLoginRequest
+{
+    public string? thingId { get; set; }
+    public string? login { get; set; }
+}
+
+public sealed class PresenceRequest
+{
+    public string? displayName { get; set; }
+}
+
+public sealed class ViewerEntryDto
+{
+    public string? userId { get; set; }
+    public string? opaqueId { get; set; }
+    public string? displayName { get; set; }
+    public string? lastOpenUtc { get; set; }
+    public bool openedCurrentStream { get; set; }
 }
 
 public sealed class ColonistSettingsRequest
@@ -1311,6 +1476,20 @@ public sealed class ServerStore
 
     public int ChannelCount { get { lock (_lock) return _channels.Count; } }
 
+    // All channel ids known to the store (in-memory union DB rows), for the
+    // stream-session poller.
+    public List<string> KnownChannelIds()
+    {
+        var ids = new HashSet<string>();
+        lock (_lock) ids.UnionWith(_channels.Keys);
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT channel_id FROM channels";
+        using var r = cmd.ExecuteReader();
+        while (r.Read()) ids.Add(r.GetString(0));
+        return ids.ToList();
+    }
+
     public SqliteConnection Open()
     {
         var conn = new SqliteConnection($"Data Source={_dbPath}");
@@ -1396,6 +1575,12 @@ public sealed class ServerStore
                 user_id TEXT, opaque_id TEXT, display_name TEXT, bound_source TEXT,
                 updated_at TEXT,
                 PRIMARY KEY (channel_id, colony_id, thing_id)
+            );
+            CREATE TABLE IF NOT EXISTS viewer_presence (
+                channel_id TEXT NOT NULL, identity_key TEXT NOT NULL,
+                user_id TEXT, opaque_id TEXT, display_name TEXT,
+                last_open_utc TEXT, stream_started_at TEXT,
+                PRIMARY KEY (channel_id, identity_key)
             );
             CREATE TABLE IF NOT EXISTS last_results (
                 channel_id TEXT PRIMARY KEY, poll_id TEXT, question TEXT,
@@ -1487,6 +1672,7 @@ public sealed class ServerStore
         AddColumnIfMissing("last_results", "refunded", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("channels", "public_roster", "INTEGER NOT NULL DEFAULT 1");
         AddColumnIfMissing("channels", "active_colony_id", "TEXT");
+        AddColumnIfMissing("channels", "stream_started_at", "TEXT");
 
         // Colonists: migrate pre-colony-scoped table (PK without colony_id) in place.
         {
@@ -1620,6 +1806,15 @@ public sealed class ChannelState
         set { _activeColonyId = value; if (!_loading) PersistChannelRow(); }
     }
 
+    // started_at of the channel's current live stream (Helix /streams poll);
+    // null when offline/unknown. Used to scope "viewers of this stream".
+    private string? _streamStartedAt;
+    public string? StreamStartedAt
+    {
+        get { lock (_lock) return _streamStartedAt; }
+        set { lock (_lock) _streamStartedAt = value; if (!_loading) PersistChannelRow(); }
+    }
+
     public string? WorldName
     {
         get => _worldName;
@@ -1649,14 +1844,15 @@ public sealed class ChannelState
             using var conn = OpenDb(_dbPath);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id)
-                VALUES ($cid, $secret, $silver, $world, $public, $activeColony)
+                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at)
+                VALUES ($cid, $secret, $silver, $world, $public, $activeColony, $streamStarted)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     pairing_secret = excluded.pairing_secret,
                     silver_award_points = excluded.silver_award_points,
                     world_name = excluded.world_name,
                     public_roster = excluded.public_roster,
-                    active_colony_id = excluded.active_colony_id
+                    active_colony_id = excluded.active_colony_id,
+                    stream_started_at = excluded.stream_started_at
                 """;
             cmd.Parameters.AddWithValue("$cid", ChannelId);
             cmd.Parameters.AddWithValue("$secret", (object?)PairingSecret ?? DBNull.Value);
@@ -1664,6 +1860,7 @@ public sealed class ChannelState
             cmd.Parameters.AddWithValue("$world", (object?)_worldName ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$public", _publicRoster ? 1 : 0);
             cmd.Parameters.AddWithValue("$activeColony", (object?)_activeColonyId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$streamStarted", (object?)_streamStartedAt ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
     }
@@ -1675,7 +1872,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id FROM channels WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at FROM channels WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -1685,6 +1882,7 @@ public sealed class ChannelState
                 ch._worldName = r.IsDBNull(2) ? null : r.GetString(2);
                 ch._publicRoster = r.GetInt32(3) != 0;
                 ch._activeColonyId = r.IsDBNull(4) ? null : r.GetString(4);
+                ch._streamStartedAt = r.IsDBNull(5) ? null : r.GetString(5);
             }
         }
 
@@ -2505,6 +2703,139 @@ public sealed class ChannelState
             row.updatedAt = NowIso();
             PersistColonist(row);
         }
+    }
+
+    // Manual memorial archival from the mod window (body already gone/dead).
+    public ColonistRow? ArchiveColonist(string thingId)
+    {
+        ColonistRow? archived = null;
+        lock (_lock)
+        {
+            var row = FindColonistLocked(thingId);
+            if (row == null) return null;
+            row.status = "archived";
+            row.updatedAt = NowIso();
+            PersistColonist(row);
+            archived = row;
+            CancelRafflesForArchivedColonists(new List<string> { thingId });
+        }
+        return archived;
+    }
+
+    // Presence ping from the extension when a viewer opens the ColonyCast menu.
+    public void RecordPresence(string identityKey, string? userId, string? opaqueId, string? displayName)
+    {
+        using var conn = OpenDb(_dbPath);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO viewer_presence (channel_id, identity_key, user_id, opaque_id, display_name, last_open_utc, stream_started_at)
+            VALUES ($cid, $key, $uid, $oid, $disp, $now, $stream)
+            ON CONFLICT(channel_id, identity_key) DO UPDATE SET
+                user_id = COALESCE(excluded.user_id, viewer_presence.user_id),
+                opaque_id = COALESCE(excluded.opaque_id, viewer_presence.opaque_id),
+                display_name = COALESCE(excluded.display_name, viewer_presence.display_name),
+                last_open_utc = excluded.last_open_utc,
+                stream_started_at = excluded.stream_started_at
+            """;
+        cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$key", identityKey);
+        cmd.Parameters.AddWithValue("$uid", (object?)userId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$oid", (object?)opaqueId ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$disp", (object?)displayName ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$now", NowIso());
+        cmd.Parameters.AddWithValue("$stream", (object?)StreamStartedAt ?? DBNull.Value);
+        cmd.ExecuteNonQuery();
+        if (!string.IsNullOrEmpty(displayName)) KickIdentityResolve(userId, displayName);
+    }
+
+    // Distinct viewers connected to this channel (menu openers, bound viewers,
+    // raffle entrants, poll participants, silver holders), merged by identity.
+    // Powers the manual-bind picker in the mod window.
+    public List<ViewerEntryDto> ListViewers()
+    {
+        var byKey = new Dictionary<string, ViewerEntryDto>();
+
+        static bool PlausibleName(string? s) =>
+            !string.IsNullOrEmpty(s) && s.Length <= 25 && !s.All(char.IsDigit) &&
+            !(s.Length > 1 && s[0] == 'U' && s.Skip(1).All(char.IsDigit));
+
+        void Add(string? userId, string? opaqueId, string? displayName)
+        {
+            string? key = !string.IsNullOrEmpty(userId) ? "u:" + userId
+                : !string.IsNullOrEmpty(opaqueId) ? "o:" + opaqueId : null;
+            if (key == null) return;
+            if (!byKey.TryGetValue(key, out var e))
+            {
+                e = new ViewerEntryDto { userId = userId, opaqueId = opaqueId, displayName = displayName };
+                byKey[key] = e;
+                return;
+            }
+            e.userId ??= userId;
+            e.opaqueId ??= opaqueId;
+            if (!PlausibleName(e.displayName) && PlausibleName(displayName)) e.displayName = displayName;
+        }
+
+        string? currentStream;
+        lock (_lock)
+        {
+            currentStream = _streamStartedAt;
+            foreach (var row in _colonists.Values)
+            {
+                if (!string.IsNullOrEmpty(row.userId) || !string.IsNullOrEmpty(row.opaqueId))
+                    Add(row.userId, row.opaqueId, row.displayName);
+            }
+            foreach (var raffle in _raffles.Values)
+            {
+                foreach (var entry in raffle.Entries.Values)
+                    Add(entry.UserId, entry.OpaqueId, entry.DisplayName);
+            }
+            foreach (var poll in _polls)
+            {
+                foreach (var opt in poll.Options)
+                {
+                    foreach (var voter in opt.Voters) Add(null, voter, null);
+                    foreach (var contributor in opt.Contributions.Keys) Add(null, contributor, null);
+                }
+            }
+            string activePrefix = (_activeColonyId ?? "legacy") + "|";
+            foreach (var key in _balances.Keys)
+            {
+                if (key.StartsWith(activePrefix))
+                    Add(null, key.Substring(activePrefix.Length), null);
+            }
+        }
+
+        using (var conn = OpenDb(_dbPath))
+        using (var cmd = conn.CreateCommand())
+        {
+            cmd.CommandText = "SELECT user_id, opaque_id, display_name, last_open_utc, stream_started_at FROM viewer_presence WHERE channel_id = $cid ORDER BY last_open_utc DESC";
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            using var r = cmd.ExecuteReader();
+            while (r.Read())
+            {
+                string? uid = r.IsDBNull(0) ? null : r.GetString(0);
+                string? oid = r.IsDBNull(1) ? null : r.GetString(1);
+                string? disp = r.IsDBNull(2) ? null : r.GetString(2);
+                string? lastOpen = r.IsDBNull(3) ? null : r.GetString(3);
+                string? streamStarted = r.IsDBNull(4) ? null : r.GetString(4);
+                Add(uid, oid, disp);
+                string? key = !string.IsNullOrEmpty(uid) ? "u:" + uid : !string.IsNullOrEmpty(oid) ? "o:" + oid : null;
+                if (key != null && byKey.TryGetValue(key, out var e))
+                {
+                    e.lastOpenUtc = lastOpen;
+                    e.openedCurrentStream = !string.IsNullOrEmpty(currentStream) && streamStarted == currentStream;
+                    if (!PlausibleName(e.displayName) && PlausibleName(disp)) e.displayName = disp;
+                }
+            }
+        }
+
+        var result = byKey.Values
+            .OrderByDescending(e => e.openedCurrentStream)
+            .ThenByDescending(e => e.lastOpenUtc ?? "", StringComparer.Ordinal)
+            .ThenBy(e => e.displayName ?? e.userId ?? e.opaqueId ?? "", StringComparer.Ordinal)
+            .ToList();
+        foreach (var v in result) KickIdentityResolve(v.userId, v.displayName);
+        return result;
     }
 
     public List<ColonistRow> ListColonists(string? colonyId = null)

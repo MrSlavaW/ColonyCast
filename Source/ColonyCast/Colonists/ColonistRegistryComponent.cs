@@ -162,6 +162,25 @@ namespace ColonyCast
             }
         }
 
+        // Immediate local application of a server-returned binding row (manual
+        // bind/archive from the window) without waiting for the next sync.
+        public void ApplyRowLocally(ColonistRow row)
+        {
+            if (row == null) return;
+            ApplyServerRows(new List<ColonistRow> { row });
+        }
+
+        public void ClearBindingLocal(string thingId)
+        {
+            if (bindings.TryGetValue(thingId, out var b))
+            {
+                b.userId = null;
+                b.opaqueId = null;
+                b.displayName = null;
+                b.boundSource = null;
+            }
+        }
+
         private static bool IsPlausibleLogin(string s)
         {
             if (string.IsNullOrEmpty(s) || s.Length > 25) return false;
