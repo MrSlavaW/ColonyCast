@@ -1188,6 +1188,7 @@ window.ColonyCastUI = (function () {
           main.appendChild(capSec);
 
           var condSec = pawnSection('Conditions', []);
+          condSec.classList.add('cc-health-section');
           var condList = document.createElement('div');
           condList.className = 'cc-health-conds';
           var conds = profile.health.conditions || [];

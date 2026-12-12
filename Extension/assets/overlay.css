@@ -62,9 +62,8 @@ button { font-family: var(--cc-font); }
 }
 .cc-pawn-wrap .cc-pawn-card {
   max-height: min(640px, calc(100vh - 130px));
-  overflow-y: auto;
+  overflow: hidden; /* only the conditions list scrolls inside the health tab */
   box-shadow: var(--cc-shadow);
-  scrollbar-width: thin; scrollbar-color: #3a4a63 transparent;
 }
 @media (max-width: 900px) {
   .cc-pawn-wrap { position: fixed; right: 12px; left: 12px; width: auto; bottom: auto; top: 8px; }

@@ -249,14 +249,12 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-colonist-row.selected { border-color: var(--cc-accent); }
 .cc-pawn-wrap { display: flex; gap: 8px; margin-bottom: 12px; align-items: stretch; }
 .cc-pawn-card {
-  position: relative; flex: 1; min-width: 0; background: var(--cc-panel-2); border: 1px solid var(--cc-accent);
+  position: relative; flex: 1; min-width: 0; display: flex; flex-direction: column;
+  background: var(--cc-panel-2); border: 1px solid var(--cc-accent);
   border-radius: var(--cc-radius); padding: 12px; box-sizing: border-box;
-  overflow-y: auto; overflow-anchor: none; /* header must never scroll-shift on resize */
-  scrollbar-width: thin; scrollbar-color: #3a4a63 transparent;
+  overflow: hidden; overflow-anchor: none; /* header must never scroll-shift on resize */
 }
-.cc-pawn-card::-webkit-scrollbar { width: 8px; }
-.cc-pawn-card::-webkit-scrollbar-thumb { background: #3a4a63; border-radius: 4px; }
-.cc-pawn-main { min-width: 0; }
+.cc-pawn-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .cc-pawn-strip {
   flex: none; display: flex; flex-direction: column; gap: 6px; align-self: flex-start;
   box-sizing: border-box;
@@ -274,8 +272,9 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-pawn-tab-close { margin-top: auto; }
 .cc-incap-chip { border-color: rgba(220, 90, 90, .45); color: #e8a0a0; }
 .cc-skill-flame { flex: none; width: 18px; text-align: center; }
+.cc-health-section { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .cc-health-conds {
-  max-height: 190px; overflow-y: auto; padding-right: 4px;
+  flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px;
   scrollbar-width: thin; scrollbar-color: #3a4a63 transparent;
 }
 .cc-health-conds::-webkit-scrollbar { width: 8px; }
