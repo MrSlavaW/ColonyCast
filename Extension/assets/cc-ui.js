@@ -1050,7 +1050,7 @@ window.ColonyCastUI = (function () {
     function selectColonist(thingId) {
       if (thingId !== selectedThingId) { cardTab = 'main'; mainCardHeight = 0; }
       selectedThingId = thingId;
-      if (thingId && !profileCache[thingId] && !profileFailed[thingId]) fetchProfile(thingId);
+      if (thingId && !profileFailed[thingId]) fetchProfile(thingId); // always refresh on select
       if (lastData) render(lastData);
     }
 

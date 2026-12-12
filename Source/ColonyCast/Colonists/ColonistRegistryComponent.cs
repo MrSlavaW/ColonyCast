@@ -276,7 +276,7 @@ namespace ColonyCast
             string objective = female ? "her" : "him";
 
             text = System.Text.RegularExpressions.Regex.Replace(text,
-                @"\[(PAWN_[A-Za-z]+)\]",
+                @"[\[{](PAWN_[A-Za-z]+)[\]}]",
                 m =>
                 {
                     string token = m.Groups[1].Value;
