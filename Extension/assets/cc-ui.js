@@ -1260,6 +1260,17 @@ window.ColonyCastUI = (function () {
 
       // Panel layout: card block above the list. Overlay CSS fixes the wrap left of the window.
       opts.containerEl.insertBefore(wrap, opts.containerEl.firstChild);
+
+      // Overlay: cap the strip at the part of the card protruding above the
+      // main window (strip bottom ends at the window's top boundary).
+      requestAnimationFrame(function () {
+        try {
+          var win = opts.containerEl.closest ? opts.containerEl.closest('.window') : null;
+          if (!win) return;
+          var protrude = card.offsetHeight - win.offsetHeight;
+          if (protrude > strip.offsetHeight) strip.style.height = protrude + 'px';
+        } catch (e) {}
+      });
     }
 
     function pawnSection(title, rows) {
