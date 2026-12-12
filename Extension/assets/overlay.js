@@ -108,9 +108,10 @@
   var colonistsWidget = ColonyCastUI.createColonists({
     containerEl: document.getElementById('colonistsContent'),
     onData: function (data) {
-      // Whole-section hide: non-privileged viewers lose the Colonists tab entirely.
+      // Whole-section hide: the Colonists tab disappears for everyone
+      // (broadcaster included) while the section is turned off in Administration.
       if (!tabColonists || !data) return;
-      var hiddenFromMe = !data.publicRoster && !isPrivilegedRole();
+      var hiddenFromMe = !data.publicRoster;
       tabColonists.style.display = hiddenFromMe ? 'none' : '';
       if (hiddenFromMe && !colonistsView.hidden) showTab('votes');
     }
