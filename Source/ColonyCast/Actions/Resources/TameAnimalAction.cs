@@ -31,32 +31,41 @@ namespace ColonyCast
             BitStoreSKU = "";
         }
 
-        public override void Execute(int amount, string boughtBy)
-        {
-            ThingDef itemDef = DefDatabase<ThingDef>.GetNamed(defName);
-            String dropMessage;
+        public override bool IsDrop => true;
 
+        private string DropMessage(int amount, string boughtBy)
+        {
             if (boughtBy == "Poll")
             {
-                dropMessage = $"<color=#9147ff>By popular opinion</color>, your channel has gifted you {amount} tame {defLabel}s for your colony. Enjoy!!";
+                return $"<color=#9147ff>By popular opinion</color>, your channel has gifted you {amount} tame {defLabel}s for your colony. Enjoy!!";
             }
-            else
-            {
-                dropMessage = $"<color=#9147ff>{boughtBy}</color> purchased {amount} tame {defLabel}s for your colony. Enjoy!!";
-            }
+            return $"<color=#9147ff>{boughtBy}</color> purchased {amount} tame {defLabel}s for your colony. Enjoy!!";
+        }
 
+        public override List<Thing> GenerateThings(int amount, string boughtBy)
+        {
+            ThingDef itemDef = DefDatabase<ThingDef>.GetNamed(defName);
             List<Thing> pawnList = new List<Thing>();
             for (int i = 0; i < amount; i++)
             {
                 Pawn newAnimal = PawnGenerator.GeneratePawn(new PawnGenerationRequest(itemDef.race.AnyPawnKind, Faction.OfPlayer));
-                if(boughtBy != "Poll")
+                if (boughtBy != "Poll")
                 {
                     newAnimal.Name = new NameSingle(boughtBy);
                 }
                 pawnList.Add(newAnimal);
             }
+            return pawnList;
+        }
 
-            DropPodManager.createDropOfThings(pawnList, defLabel, dropMessage);
+        public override void Execute(int amount, string boughtBy)
+        {
+            DropPodManager.createDropOfThings(GenerateThings(amount, boughtBy), defLabel, DropMessage(amount, boughtBy));
+        }
+
+        public override void ExecuteAt(int amount, string boughtBy, IntVec3 cell)
+        {
+            DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), defLabel, DropMessage(amount, boughtBy));
         }
 
         public ValidCommand ToApiCall(int id)

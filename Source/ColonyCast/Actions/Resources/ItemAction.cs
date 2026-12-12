@@ -29,65 +29,96 @@ namespace ColonyCast
             BitStoreSKU = "";
     }
 
-        public override void Execute(int amount, string boughtBy)
+        public override bool IsDrop => true;
+
+        private string DropMessage(int amount, string boughtBy)
+        {
+            // I hope no viewer uses RC with the name "Poll"
+            if (boughtBy == "Poll")
+            {
+                return $"<color=#9147ff>By popular opinion</color>, your channel has gifted you {amount} {defLabel}s for your colony. Enjoy!!";
+            }
+            return $"<color=#9147ff>{boughtBy}</color> purchased {amount} {defLabel}s for your colony. Enjoy!!";
+        }
+
+        public override List<Thing> GenerateThings(int amount, string boughtBy)
         {
             ThingDef itemDef = DefDatabase<ThingDef>.GetNamed(defName);
-            String dropMessage;
-
-            // I hope no viewer uses RC with the name "Poll"
-            if(boughtBy == "Poll")
-            {
-                dropMessage = $"<color=#9147ff>By popular opinion</color>, your channel has gifted you {amount} {defLabel}s for your colony. Enjoy!!";
-            }
-            else
-            {
-                dropMessage = $"<color=#9147ff>{boughtBy}</color> purchased {amount} {defLabel}s for your colony. Enjoy!!";
-            }
+            var things = new List<Thing>();
 
             if (itemDef.race != null)
             {
-                List<Thing> pawnList = new List<Thing>();
                 for (int i = 0; i < amount; i++)
                 {
-                    pawnList.Add(PawnGenerator.GeneratePawn(new PawnGenerationRequest(itemDef.race.AnyPawnKind, null)));
+                    things.Add(PawnGenerator.GeneratePawn(new PawnGenerationRequest(itemDef.race.AnyPawnKind, null)));
                 }
-                ColonistRegistryComponent.BindSpawnedPawns(pawnList, boughtBy);
-                DropPodManager.createDropOfThings(pawnList, defLabel, dropMessage);
+                ColonistRegistryComponent.BindSpawnedPawns(things, boughtBy);
+                return things;
             }
-            else
+
+            Thing thing = ThingMaker.MakeThing(itemDef, GenStuff.DefaultStuffFor(itemDef));
+            bool thingHasQuality = thing.TryGetQuality(out QualityCategory qualityCategory);
+            if (itemDef.MadeFromStuff || itemDef.Minifiable || thingHasQuality)
             {
-                Thing thing = ThingMaker.MakeThing(itemDef, GenStuff.DefaultStuffFor(itemDef));
-                bool thingHasQuality = thing.TryGetQuality(out QualityCategory qualityCategory);
-                if (itemDef.MadeFromStuff || itemDef.Minifiable || thingHasQuality)
+                for (int i = 0; i < amount; i++)
                 {
-                    List<Thing> thingsToSpawn = new List<Thing>();
-                    for (int i = 0; i < amount; i++)
+                    ThingDef itemStuff = null;
+                    if (itemDef.MadeFromStuff)
                     {
-                        ThingDef itemStuff = null;
-                        if (itemDef.MadeFromStuff)
-                        {
-                            itemStuff = GenStuff.RandomStuffByCommonalityFor(itemDef);
-                        }
-
-                        Thing newThing = ThingMaker.MakeThing(itemDef, itemStuff);
-                        TryAddQualityToThing(newThing);
-
-                        if (itemDef.Minifiable)
-                        {
-                            newThing = newThing.MakeMinified();
-                        }
-                        thingsToSpawn.Add(newThing);
+                        itemStuff = GenStuff.RandomStuffByCommonalityFor(itemDef);
                     }
-                    DropPodManager.createDropOfThings(thingsToSpawn, defLabel, dropMessage);
+
+                    Thing newThing = ThingMaker.MakeThing(itemDef, itemStuff);
+                    TryAddQualityToThing(newThing);
+
+                    if (itemDef.Minifiable)
+                    {
+                        newThing = newThing.MakeMinified();
+                    }
+                    things.Add(newThing);
                 }
-                // If Our item doesn't have stuff, is minifiable, or doesn't have quality
-                // we can spawn it the old way with the itemdef
-                else
-                {
-                    DropPodManager.createDropFromDef(itemDef, amount, defLabel, dropMessage);
-                }
+                return things;
             }
-        
+
+            // Plain stackable def: one stack thing.
+            thing.stackCount = amount;
+            thing.SetForbidden(true);
+            things.Add(thing);
+            return things;
+        }
+
+        public override void Execute(int amount, string boughtBy)
+        {
+            ThingDef itemDef = DefDatabase<ThingDef>.GetNamed(defName);
+            string dropMessage = DropMessage(amount, boughtBy);
+
+            // Plain stackable defs keep the historic drop-pod path; everything
+            // else generates things and drops them near the colony.
+            Thing probe = ThingMaker.MakeThing(itemDef, GenStuff.DefaultStuffFor(itemDef));
+            bool plainStack = itemDef.race == null
+                && !itemDef.MadeFromStuff && !itemDef.Minifiable
+                && !probe.TryGetQuality(out QualityCategory _);
+            if (plainStack)
+            {
+                DropPodManager.createDropFromDef(itemDef, amount, defLabel, dropMessage);
+                return;
+            }
+            var things = GenerateThings(amount, boughtBy);
+            DropPodManager.createDropOfThings(things, defLabel, dropMessage);
+        }
+
+        public override void ExecuteAt(int amount, string boughtBy, IntVec3 cell)
+        {
+            var things = GenerateThings(amount, boughtBy);
+            DropPodManager.createDropAtThings(cell, things, defLabel, DropMessage(amount, boughtBy));
+        }
+
+        public override float MarketValueOf(int amount, string boughtBy)
+        {
+            // Generating race pawns would bind/destroy side effects; pawns are
+            // not convertible in v1 (Place/Refund/Delete still available).
+            if (thingDef.race != null) return -1f;
+            return SumAndDestroy(GenerateThings(amount, boughtBy));
         }
 
 

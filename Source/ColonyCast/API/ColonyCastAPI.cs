@@ -311,6 +311,18 @@ namespace ColonyCast
         }
 
         // Manual bind by typed Twitch login; server resolves login -> user_id.
+        public static bool RefundSilver(string buyerKey, int amount)
+        {
+            return Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "mod/refund"))
+                {
+                    request.Content = JsonBody(new RefundRequest { buyerKey = buyerKey, amount = amount });
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+        }
+
         public static ColonistRow BindByLogin(string thingId, string login)
         {
             var resp = Run(async () =>

@@ -20,7 +20,9 @@ namespace ColonyCast
             CostSilverStore = 0;
         }
 
-        public override void Execute(int amount, string boughtBy)
+        public override bool IsDrop => true;
+
+        public override List<Thing> GenerateThings(int amount, string boughtBy)
         {
             var apparelThingDefs = DefDatabase<ThingDef>.AllDefs.Where(def => { return def.IsApparel; });
 
@@ -41,8 +43,23 @@ namespace ColonyCast
                 }
                 return thing;
             });
-            
-            DropPodManager.createDropOfThings(apparelThings.ToList(), Name, Description);
+
+            return apparelThings.ToList();
+        }
+
+        public override void Execute(int amount, string boughtBy)
+        {
+            DropPodManager.createDropOfThings(GenerateThings(amount, boughtBy), Name, Description);
+        }
+
+        public override void ExecuteAt(int amount, string boughtBy, Verse.IntVec3 cell)
+        {
+            DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), Name, Description);
+        }
+
+        public override float MarketValueOf(int amount, string boughtBy)
+        {
+            return SumAndDestroy(GenerateThings(amount, boughtBy));
         }
     }
 }

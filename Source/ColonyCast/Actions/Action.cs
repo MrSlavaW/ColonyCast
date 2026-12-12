@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using Verse;
 
 namespace ColonyCast { 
     public abstract class Action : IAction
@@ -48,6 +50,37 @@ namespace ColonyCast {
 
 
         public abstract void Execute(int amount, string boughtBy);
+
+        // Drop-pool defaults: events execute immediately; pooled actions override.
+        public virtual bool IsDrop => false;
+
+        public virtual void ExecuteAt(int amount, string boughtBy, IntVec3 cell)
+        {
+            Execute(amount, boughtBy);
+        }
+
+        public virtual List<Thing> GenerateThings(int amount, string boughtBy)
+        {
+            return null;
+        }
+
+        // Market value for pool "Convert" (silver items). -1 = not convertible.
+        public virtual float MarketValueOf(int amount, string boughtBy)
+        {
+            return -1f;
+        }
+
+        protected static float SumAndDestroy(List<Thing> things)
+        {
+            if (things == null) return -1f;
+            float total = 0f;
+            foreach (var t in things)
+            {
+                total += t.MarketValue;
+                t.Destroy(DestroyMode.Vanish);
+            }
+            return total;
+        }
 
 
     }

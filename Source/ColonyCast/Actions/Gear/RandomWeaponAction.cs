@@ -20,10 +20,12 @@ namespace ColonyCast
             CostSilverStore = 0;
         }
 
-        public override void Execute(int amount, string boughtBy)
+        public override bool IsDrop => true;
+
+        public override List<Thing> GenerateThings(int amount, string boughtBy)
         {
             var weaponThingDefs = DefDatabase<ThingDef>.AllDefs.Where(def => { return def.equipmentType == EquipmentType.Primary; });
-            
+
             var randomWeaponDefList = weaponThingDefs.ToList().TakeRandom(amount);
             var weaponThings = randomWeaponDefList.Select(weaponDef => {
                 var stuffForThing = GenStuff.RandomStuffFor(weaponDef);
@@ -41,7 +43,22 @@ namespace ColonyCast
                 return thing;
             });
 
-            DropPodManager.createDropOfThings(weaponThings.ToList(), Name, Description);
+            return weaponThings.ToList();
+        }
+
+        public override void Execute(int amount, string boughtBy)
+        {
+            DropPodManager.createDropOfThings(GenerateThings(amount, boughtBy), Name, Description);
+        }
+
+        public override void ExecuteAt(int amount, string boughtBy, Verse.IntVec3 cell)
+        {
+            DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), Name, Description);
+        }
+
+        public override float MarketValueOf(int amount, string boughtBy)
+        {
+            return SumAndDestroy(GenerateThings(amount, boughtBy));
         }
     }
 }

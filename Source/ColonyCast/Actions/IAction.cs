@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using Verse;
 
 namespace ColonyCast
 {
@@ -20,6 +21,12 @@ namespace ColonyCast
 
         ValidCommand ToApiCall();
         void Execute(int amount, string boughtBy);
+
+        // Drop-pool rewards: things/pawns the streamer places by clicking a
+        // cell instead of them spawning automatically at the colony.
+        bool IsDrop { get; }
+        void ExecuteAt(int amount, string boughtBy, IntVec3 cell);
+        List<Thing> GenerateThings(int amount, string boughtBy);
         string GenerateActionHash(string extraData = "");
     }
 }

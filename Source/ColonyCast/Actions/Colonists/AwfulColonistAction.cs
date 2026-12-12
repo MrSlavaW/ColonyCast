@@ -15,20 +15,32 @@ namespace ColonyCast
             CostSilverStore = 1000;
     }
 
-        public override void Execute(int amount, string boughtBy)
+        public override bool IsDrop => true;
+
+        public override System.Collections.Generic.List<Verse.Thing> GenerateThings(int amount, string boughtBy)
         {
-            string notificationMessage;
+            if (boughtBy == "Poll") boughtBy = null;
+            return PawnCreationManager.generateAwfulColonists(amount, boughtBy)
+                .ConvertAll(p => (Verse.Thing)p);
+        }
+
+        private string Notification(int amount, string boughtBy)
+        {
             if (boughtBy == "Poll")
             {
-                notificationMessage = $"<color=#9147ff>By popular opinion</color>, your channel has given you {amount} awful colonist(s).";
-                boughtBy = null;
-            } else
-            {
-                notificationMessage = $"<color=#9147ff>{boughtBy}</color> purchased {amount} awful colonist(s).";
+                return $"<color=#9147ff>By popular opinion</color>, your channel has given you {amount} awful colonist(s).";
             }
-            var pawnList = PawnCreationManager.generateAwfulColonists(amount, boughtBy);
+            return $"<color=#9147ff>{boughtBy}</color> purchased {amount} awful colonist(s).";
+        }
 
-            DropPodManager.createDropOfThings(pawnList, "Awful Colonist", notificationMessage);
+        public override void Execute(int amount, string boughtBy)
+        {
+            DropPodManager.createDropOfThings(GenerateThings(amount, boughtBy), "Awful Colonist", Notification(amount, boughtBy));
+        }
+
+        public override void ExecuteAt(int amount, string boughtBy, Verse.IntVec3 cell)
+        {
+            DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), "Awful Colonist", Notification(amount, boughtBy));
         }
     }
 }

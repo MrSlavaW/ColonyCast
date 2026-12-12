@@ -8,6 +8,13 @@ namespace ColonyCast
         public string actionHash { get; set; }
         public int amount { get; set; }
         public string boughtBy { get; set; }
+        public string buyerKey { get; set; }
+    }
+
+    public class RefundRequest
+    {
+        public string buyerKey { get; set; }
+        public int amount { get; set; }
     }
 
     public class CommandList

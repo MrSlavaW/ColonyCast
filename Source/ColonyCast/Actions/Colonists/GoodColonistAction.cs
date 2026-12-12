@@ -15,21 +15,41 @@ namespace ColonyCast
             CostSilverStore = 4000;
         }
 
+        public override bool IsDrop => true;
+
+        public override System.Collections.Generic.List<Verse.Thing> GenerateThings(int amount, string boughtBy)
+        {
+            if (boughtBy == "Poll") boughtBy = null;
+            return PawnCreationManager.generateGoodColonists(amount, boughtBy)
+                .ConvertAll(p => (Verse.Thing)p);
+        }
+
         public override void Execute(int amount, string boughtBy)
         {
             string notificationMessage;
             if (boughtBy == "Poll")
             {
                 notificationMessage = $"<color=#9147ff>By popular opinion</color>, your channel has given you {amount} good colonist(s).";
-                boughtBy = null;
             }
             else
             {
                 notificationMessage = $"<color=#9147ff>{boughtBy}</color> purchased {amount} good colonist(s).";
             }
-            var pawnList = PawnCreationManager.generateGoodColonists(amount, boughtBy);
+            DropPodManager.createDropOfThings(GenerateThings(amount, boughtBy), "Good Colonist", notificationMessage);
+        }
 
-            DropPodManager.createDropOfThings(pawnList, "Good Colonist", notificationMessage);
+        public override void ExecuteAt(int amount, string boughtBy, Verse.IntVec3 cell)
+        {
+            string notificationMessage;
+            if (boughtBy == "Poll")
+            {
+                notificationMessage = $"<color=#9147ff>By popular opinion</color>, your channel has given you {amount} good colonist(s).";
+            }
+            else
+            {
+                notificationMessage = $"<color=#9147ff>{boughtBy}</color> purchased {amount} good colonist(s).";
+            }
+            DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), "Good Colonist", notificationMessage);
         }
     }
 }

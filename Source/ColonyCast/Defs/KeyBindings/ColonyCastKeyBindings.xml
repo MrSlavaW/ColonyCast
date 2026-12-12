@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Defs>
+  <KeyBindingDef>
+    <defName>ColonyCast_OpenDrops</defName>
+    <label>ColonyCast: open pending drops</label>
+    <category>ColonyCast</category>
+    <defaultKeyBinding>PageDown</defaultKeyBinding>
+  </KeyBindingDef>
+</Defs>

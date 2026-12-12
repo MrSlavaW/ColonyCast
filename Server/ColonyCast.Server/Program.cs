@@ -441,6 +441,21 @@ app.MapPost("/colonists/sync", async (HttpRequest req) =>
     return Results.Ok(new { synced, colonists = rows, balances = ch.ListBalances(colonyId), sessionActive = true });
 });
 
+app.MapPost("/mod/refund", async (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<RefundRequest>();
+    if (body == null || string.IsNullOrEmpty(body.buyerKey) || body.amount <= 0)
+        return Results.BadRequest(new { error = "buyerKey and positive amount required" });
+    string key = body.buyerKey!;
+    string identity = key.StartsWith("o:") || key.StartsWith("u:") ? key.Substring(2) : key;
+    if (string.IsNullOrEmpty(identity)) return Results.BadRequest(new { error = "invalid buyerKey" });
+    int amount = Math.Min(body.amount, 10_000_000);
+    var ch = store.Channel(chId);
+    ch.Grant(identity, amount, ModTokenColonyId(req));
+    return Results.Ok(new { balance = ch.AccrueAndBalance(identity, ModTokenColonyId(req)) });
+});
+
 app.MapGet("/colonists", (HttpRequest req) =>
 {
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
@@ -1165,6 +1180,13 @@ public sealed class CommandDto
     public int amount { get; set; }
     public string? boughtBy { get; set; }
     public string? colonyId { get; set; } // server-internal queue scoping
+    public string? buyerKey { get; set; } // stable buyer identity ("o:<opaque>" / "u:<id>") for refunds; null for poll wins
+}
+
+public sealed class RefundRequest
+{
+    public string? buyerKey { get; set; }
+    public int amount { get; set; }
 }
 
 public sealed class PollOptionRequest
@@ -1682,6 +1704,7 @@ public sealed class ServerStore
         }
         AddColumnIfMissing("polls", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
         AddColumnIfMissing("command_queue", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
+        AddColumnIfMissing("command_queue", "buyer_key", "TEXT");
         AddColumnIfMissing("raffles", "colony_id", "TEXT NOT NULL DEFAULT 'legacy'");
         AddColumnIfMissing("polls", "mode", "TEXT NOT NULL DEFAULT 'votes'");
         AddColumnIfMissing("polls", "tie_behavior", "TEXT NOT NULL DEFAULT 'none'");
@@ -2039,7 +2062,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT colony_id, action_hash, amount, bought_by FROM command_queue WHERE channel_id = $cid ORDER BY seq";
+            cmd.CommandText = "SELECT colony_id, action_hash, amount, bought_by, buyer_key FROM command_queue WHERE channel_id = $cid ORDER BY seq";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -2049,7 +2072,8 @@ public sealed class ChannelState
                     colonyId = r.GetString(0),
                     actionHash = r.GetString(1),
                     amount = r.GetInt32(2),
-                    boughtBy = r.IsDBNull(3) ? null : r.GetString(3)
+                    boughtBy = r.IsDBNull(3) ? null : r.GetString(3),
+                    buyerKey = r.IsDBNull(4) ? null : r.GetString(4)
                 });
             }
         }
@@ -2323,12 +2347,13 @@ public sealed class ChannelState
             _queue.Enqueue(command);
             using var conn = OpenDb(_dbPath);
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO command_queue (channel_id, colony_id, action_hash, amount, bought_by) VALUES ($cid, $colony, $hash, $amount, $by)";
+            cmd.CommandText = "INSERT INTO command_queue (channel_id, colony_id, action_hash, amount, bought_by, buyer_key) VALUES ($cid, $colony, $hash, $amount, $by, $buyer)";
             cmd.Parameters.AddWithValue("$cid", ChannelId);
             cmd.Parameters.AddWithValue("$colony", command.colonyId);
             cmd.Parameters.AddWithValue("$hash", command.actionHash ?? "");
             cmd.Parameters.AddWithValue("$amount", command.amount);
             cmd.Parameters.AddWithValue("$by", (object?)command.boughtBy ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("$buyer", (object?)command.buyerKey ?? DBNull.Value);
             cmd.ExecuteNonQuery();
         }
     }
@@ -2575,7 +2600,7 @@ public sealed class ChannelState
             PersistBalance(userId, colony);
             _lastGlobalBuyUtc[actionHash] = now;
             _lastLocalBuyUtc[localKey] = now;
-            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId, colonyId = colony }); // persisted enqueue; mod binds colonists to this identity
+            Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId, colonyId = colony, buyerKey = "o:" + userId }); // persisted enqueue; mod binds colonists to this identity
             return BuyResult.Success(newBalance);
         }
     }

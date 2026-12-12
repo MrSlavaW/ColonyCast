@@ -25,6 +25,20 @@ namespace ColonyCast
             }
         }
 
+        // Pooled-drop placement: things appear immediately at the clicked cell.
+        public static void createDropAtThings(IntVec3 cell, List<Thing> things, string title, string desc, bool showMessage = true)
+        {
+            if (things == null || things.Count == 0) return;
+            var currentMap = Find.CurrentMap;
+            if (currentMap == null || !cell.IsValid) return;
+            DropPodUtility.DropThingsNear(cell, currentMap, things);
+            if (showMessage)
+            {
+                string messageString = "ColonyCastPositiveDroppodMailBody".Translate("", title, desc);
+                AlertManager.ResourceDropNotification(messageString, cell);
+            }
+        }
+
         public static void createDropOfThings(List<Thing> things, string title, string desc, bool showMessage = true)
         {
             if (things.Count > 0)

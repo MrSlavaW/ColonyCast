@@ -73,6 +73,10 @@ namespace ColonyCast
                 section = Section.Colonists;
             if (Widgets.ButtonText(connectionRect, "Connection"))
                 section = Section.Connection;
+            int pendingDrops = PendingDropsComponent.Get()?.drops.Count ?? 0;
+            var dropsRect = new Rect(336f, tabsY, 170f, 28f);
+            if (Widgets.ButtonText(dropsRect, pendingDrops > 0 ? $"Drops ({pendingDrops})" : "Drops"))
+                Find.WindowStack.Add(new DropsWindow());
             if (section == Section.Colonists)
                 Widgets.DrawLineHorizontal(colonistsRect.x, tabsY + 30f, colonistsRect.width);
             else

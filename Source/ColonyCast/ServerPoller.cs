@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using RimWorld;
 using Verse;
 
 namespace ColonyCast
@@ -87,7 +88,29 @@ namespace ColonyCast
                 }
                 try
                 {
-                    action.Execute(command.amount, command.boughtBy);
+                    if (action.IsDrop)
+                    {
+                        bool isPoll = command.boughtBy == "Poll";
+                        var drop = new PendingDrop
+                        {
+                            id = Guid.NewGuid().ToString("N"),
+                            actionHash = command.actionHash,
+                            name = action.Name,
+                            category = action.Category,
+                            source = isPoll ? "poll" : "store",
+                            boughtBy = command.boughtBy,
+                            buyerKey = isPoll ? null : command.buyerKey,
+                            amount = command.amount,
+                            refundSilver = isPoll ? 0 : action.CostSilverStore * command.amount,
+                            receivedTicks = DateTime.UtcNow.Ticks
+                        };
+                        PendingDropsComponent.SyncAddDrop(drop);
+                        Messages.Message($"ColonyCast: reward awaiting placement — {action.Name} x{command.amount} from {command.boughtBy}. Open Drops (PageDown).", MessageTypeDefOf.TaskCompletion, false);
+                    }
+                    else
+                    {
+                        action.Execute(command.amount, command.boughtBy);
+                    }
                 }
                 catch (Exception e)
                 {
