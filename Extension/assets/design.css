@@ -254,7 +254,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 }
 .cc-pawn-main { min-width: 0; }
 .cc-pawn-strip {
-  flex: none; display: flex; flex-direction: column; gap: 6px;
+  flex: none; display: flex; flex-direction: column; gap: 6px; align-self: flex-end;
   background: var(--cc-panel-2); border: 1px solid var(--cc-border-soft);
   border-radius: var(--cc-radius); padding: 6px;
 }
