@@ -8,6 +8,42 @@ namespace ColonyCast
         public string thingId { get; set; }
         public string name { get; set; }
         public string status { get; set; } // alive | dead | gone
+        public PawnProfile profile { get; set; }
+    }
+
+    // Character-card snapshot synced with the roster (vanilla sections only;
+    // modded traits/skills/hediffs flow through defs automatically).
+    public class PawnProfile
+    {
+        public string gender { get; set; }
+        public int ageYears { get; set; }
+        public string backstoryChild { get; set; }
+        public string backstoryAdulthood { get; set; }
+        public List<string> traits { get; set; }
+        public List<string> incapableOf { get; set; }
+        public List<ProfileSkill> skills { get; set; }
+        public ProfileHealth health { get; set; }
+    }
+
+    public class ProfileSkill
+    {
+        public string defName { get; set; }
+        public string label { get; set; }
+        public int level { get; set; }
+        public string passion { get; set; } // none | minor | major
+    }
+
+    public class ProfileHealth
+    {
+        public int painPct { get; set; }
+        public int consciousnessPct { get; set; }
+        public List<ProfileCondition> conditions { get; set; }
+    }
+
+    public class ProfileCondition
+    {
+        public string label { get; set; }
+        public int severityPct { get; set; }
     }
 
     public class ColonistSyncRequest

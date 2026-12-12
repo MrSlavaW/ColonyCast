@@ -1,7 +1,9 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using RimWorld;
+using UnityEngine;
 using Verse;
 
 namespace ColonyCast
@@ -232,6 +234,76 @@ namespace ColonyCast
             }
         }
 
+        // Vanilla character-card snapshot for the webclient profile view.
+        // Modded traits/backstories/skills/hediffs come through their defs.
+        private static PawnProfile BuildProfile(Pawn p)
+        {
+            try
+            {
+                var prof = new PawnProfile
+                {
+                    gender = p.gender.ToString(),
+                    ageYears = (int)Math.Round(p.ageTracker.AgeBiologicalYearsFloat),
+                    backstoryChild = p.story?.Childhood?.title ?? p.story?.Childhood?.defName,
+                    backstoryAdulthood = p.story?.Adulthood?.title ?? p.story?.Adulthood?.defName,
+                    traits = new List<string>(),
+                    incapableOf = new List<string>(),
+                    skills = new List<ProfileSkill>()
+                };
+                if (p.story?.traits != null)
+                {
+                    foreach (var t in p.story.traits.allTraits)
+                    {
+                        string label = t.LabelCap;
+                        if (!string.IsNullOrEmpty(label)) prof.traits.Add(label);
+                    }
+                }
+                foreach (var wt in DefDatabase<WorkTypeDef>.AllDefs)
+                {
+                    if (p.WorkTagIsDisabled(wt.workTags))
+                        prof.incapableOf.Add(wt.label);
+                }
+                if (p.skills != null)
+                {
+                    foreach (var s in p.skills.skills)
+                    {
+                        prof.skills.Add(new ProfileSkill
+                        {
+                            defName = s.def.defName,
+                            label = s.def.label,
+                            level = s.Level,
+                            passion = s.passion == Passion.Major ? "major" : s.passion == Passion.Minor ? "minor" : "none"
+                        });
+                    }
+                }
+                var health = new ProfileHealth { conditions = new List<ProfileCondition>() };
+                if (p.health?.hediffSet != null)
+                {
+                    health.painPct = (int)Math.Round(p.health.hediffSet.PainTotal * 100f);
+                    float cons = p.health.capacities.GetLevel(PawnCapacityDefOf.Consciousness);
+                    health.consciousnessPct = (int)Math.Round(Mathf.Clamp01(cons) * 100f);
+                    foreach (var h in p.health.hediffSet.hediffs)
+                    {
+                        if (h.def == null) continue;
+                        string label = h.LabelCap;
+                        if (string.IsNullOrEmpty(label)) continue;
+                        health.conditions.Add(new ProfileCondition
+                        {
+                            label = label,
+                            severityPct = (int)Math.Round(h.Severity * 100f)
+                        });
+                    }
+                }
+                prof.health = health;
+                return prof;
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"ColonyCast: profile build failed for {p.ThingID}: {e.Message}");
+                return null;
+            }
+        }
+
         // Snapshot of the colony roster for the server. Must be called on the main thread.
         public List<ColonistRosterEntry> CollectEntries()
         {
@@ -274,7 +346,8 @@ namespace ColonyCast
                 {
                     thingId = p.ThingID,
                     name = p.Name?.ToStringFull ?? p.LabelShort,
-                    status = "alive"
+                    status = "alive",
+                    profile = BuildProfile(p)
                 });
             }
 
@@ -295,7 +368,8 @@ namespace ColonyCast
                         {
                             thingId = ip.ThingID,
                             name = ip.Name?.ToStringFull ?? ip.LabelShort,
-                            status = "dead"
+                            status = "dead",
+                            profile = BuildProfile(ip)
                         });
                     }
                 }

@@ -1029,6 +1029,10 @@ window.ColonyCastUI = (function () {
     var countdownTimer = null;
     var archivedOpen = false;
     var sessionActive = true;
+    var selectedThingId = null;
+    var lastData = null;
+    var profileCache = {};
+    var profileFailed = {};
 
     function findScroller() {
       var el = opts.containerEl;
@@ -1041,7 +1045,181 @@ window.ColonyCastUI = (function () {
 
     function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
 
+    function selectColonist(thingId) {
+      selectedThingId = thingId;
+      if (thingId && !profileCache[thingId] && !profileFailed[thingId]) fetchProfile(thingId);
+      if (lastData) render(lastData);
+    }
+
+    function fetchProfile(thingId) {
+      authFetch('/twitch/colonists/' + encodeURIComponent(thingId) + '/profile')
+        .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
+        .then(function (p) {
+          profileCache[thingId] = p;
+          if (selectedThingId === thingId && lastData) render(lastData);
+        })
+        .catch(function () {
+          profileFailed[thingId] = true;
+          if (selectedThingId === thingId && lastData) render(lastData);
+        });
+    }
+
+    function pawnInitials(fullName) {
+      var s = fullName || '?';
+      var nick = s.match(/'([^']+)'/);
+      var base = nick ? nick[1] : s;
+      var words = base.trim().split(/\s+/).filter(Boolean);
+      if (words.length >= 2) return (words[0][0] + words[words.length - 1][0]).toUpperCase();
+      return (words[0] ? words[0].slice(0, 2) : '?').toUpperCase();
+    }
+
+    function avatarColor(thingId) {
+      var palette = ['#7a5ea8', '#4a7a5e', '#8a6d3b', '#3e6b8a', '#8a4a56', '#5e7a8a', '#6b8a4a', '#8a7a3e'];
+      var h = 0;
+      var s = String(thingId || '');
+      for (var i = 0; i < s.length; i++) h += s.charCodeAt(i);
+      return palette[h % palette.length];
+    }
+
+    function appendDetailCard(data) {
+      if (!selectedThingId) return;
+      var pool = (data.mine || []).concat(data.publicRoster ? (data.all || []) : []);
+      var c = null;
+      for (var i = 0; i < pool.length; i++) if (pool[i].thingId === selectedThingId) { c = pool[i]; break; }
+      if (!c) { selectedThingId = null; return; }
+
+      var profile = profileCache[selectedThingId];
+      if (!profile && !profileFailed[selectedThingId]) fetchProfile(selectedThingId);
+
+      var card = document.createElement('div');
+      card.className = 'cc-pawn-card';
+
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'cc-pawn-close';
+      closeBtn.textContent = '✕';
+      closeBtn.title = 'Close';
+      closeBtn.addEventListener('click', function () { selectColonist(null); });
+      card.appendChild(closeBtn);
+
+      var head = document.createElement('div');
+      head.className = 'cc-pawn-head';
+      var avatar = document.createElement('div');
+      avatar.className = 'cc-pawn-avatar';
+      avatar.style.background = avatarColor(c.thingId);
+      avatar.textContent = pawnInitials(c.name || c.thingId);
+      head.appendChild(avatar);
+      var headText = document.createElement('div');
+      var nm = document.createElement('div');
+      nm.className = 'cc-pawn-name';
+      nm.textContent = displayName(c.name || c.thingId);
+      headText.appendChild(nm);
+      var sub = document.createElement('div');
+      sub.className = 'cc-pawn-sub';
+      sub.textContent = statusText(c.status) +
+        (c.displayName ? ' · bound to ' + c.displayName : (c.userId || c.opaqueId ? ' · bound' : ' · not bound'));
+      headText.appendChild(sub);
+      head.appendChild(headText);
+      card.appendChild(head);
+
+      if (!profile && !profileFailed[selectedThingId]) {
+        var loading = document.createElement('div');
+        loading.className = 'muted';
+        loading.textContent = 'Loading profile…';
+        card.appendChild(loading);
+      } else if (!profile) {
+        var none = document.createElement('div');
+        none.className = 'muted';
+        none.textContent = 'Profile unavailable (not synced yet).';
+        card.appendChild(none);
+      } else {
+        card.appendChild(pawnSection('Bio', [
+          ['Gender', profile.gender || '—'],
+          ['Age', (profile.ageYears != null ? profile.ageYears + ' years' : '—')],
+          ['Backstory', [profile.backstoryChild, profile.backstoryAdulthood].filter(Boolean).join(' / ') || '—'],
+          ['Incapable of', (profile.incapableOf && profile.incapableOf.length) ? profile.incapableOf.join(', ') : 'Nothing']
+        ]));
+        if (profile.traits && profile.traits.length) {
+          var traitsSec = pawnSection('Traits', []);
+          var chips = document.createElement('div');
+          chips.className = 'cc-pawn-chips';
+          profile.traits.forEach(function (t) {
+            var chip = document.createElement('span');
+            chip.className = 'cc-pawn-chip';
+            chip.textContent = t;
+            chips.appendChild(chip);
+          });
+          traitsSec.appendChild(chips);
+          card.appendChild(traitsSec);
+        }
+        if (profile.skills && profile.skills.length) {
+          var skillsSec = pawnSection('Skills', []);
+          var table = document.createElement('div');
+          profile.skills.forEach(function (s) {
+            var row = document.createElement('div');
+            row.className = 'cc-skill-row';
+            var lab = document.createElement('span');
+            lab.className = 'cc-skill-label';
+            lab.textContent = displayName(s.label || s.defName || '');
+            row.appendChild(lab);
+            var bar = document.createElement('div');
+            bar.className = 'cc-skill-bar';
+            var fill = document.createElement('i');
+            fill.style.width = Math.min(100, Math.max(0, (s.level || 0) * 5)) + '%';
+            if (s.passion === 'major') fill.className = 'major';
+            else if (s.passion === 'minor') fill.className = 'minor';
+            bar.appendChild(fill);
+            row.appendChild(bar);
+            var lvl = document.createElement('span');
+            lvl.className = 'cc-skill-level';
+            lvl.textContent = String(s.level != null ? s.level : '—');
+            row.appendChild(lvl);
+            skillsSec.appendChild(row);
+          });
+          skillsSec.appendChild(table);
+          card.appendChild(skillsSec);
+        }
+        if (profile.health) {
+          var conds = (profile.health.conditions || []).map(function (x) {
+            return x.severityPct > 0 ? x.label + ' (' + x.severityPct + '%)' : x.label;
+          });
+          card.appendChild(pawnSection('Health', [
+            ['Pain', (profile.health.painPct || 0) + '%'],
+            ['Consciousness', (profile.health.consciousnessPct != null ? profile.health.consciousnessPct + '%' : '—')],
+            ['Conditions', conds.length ? conds.join(', ') : 'None']
+          ]));
+        }
+      }
+
+      // Panel layout: card on top of the list. Overlay CSS repositions it fixed.
+      opts.containerEl.insertBefore(card, opts.containerEl.firstChild);
+    }
+
+    function pawnSection(title, rows) {
+      var sec = document.createElement('div');
+      sec.className = 'cc-pawn-section';
+      var h = document.createElement('div');
+      h.className = 'cc-pawn-sect-title';
+      h.textContent = title;
+      sec.appendChild(h);
+      rows.forEach(function (r) {
+        var line = document.createElement('div');
+        line.className = 'cc-pawn-line';
+        var k = document.createElement('span');
+        k.className = 'cc-pawn-key';
+        k.textContent = r[0];
+        line.appendChild(k);
+        var v = document.createElement('span');
+        v.className = 'cc-pawn-val';
+        v.textContent = String(r[1]);
+        line.appendChild(v);
+        sec.appendChild(line);
+      });
+      return sec;
+    }
+
     function render(data) {
+      lastData = data;
       if (data && data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
       if (opts.onData) { try { opts.onData(data); } catch (e) {} }
       var root = opts.containerEl;
@@ -1058,7 +1236,11 @@ window.ColonyCastUI = (function () {
       }
       function colonistRow(c, mine) {
         var row = document.createElement('div');
-        row.className = 'cc-colonist-row' + (mine ? ' mine' : '');
+        row.className = 'cc-colonist-row cc-colonist-clickable' + (mine ? ' mine' : '') +
+          (selectedThingId === c.thingId ? ' selected' : '');
+        row.addEventListener('click', function () {
+          selectColonist(selectedThingId === c.thingId ? null : c.thingId);
+        });
         var name = document.createElement('span');
         name.className = 'cc-colonist-name';
         name.textContent = displayName(c.name || c.thingId);
@@ -1141,6 +1323,7 @@ window.ColonyCastUI = (function () {
       if (!root.children.length) {
         root.innerHTML = '<div class="muted">No colonists yet.</div>';
       }
+      appendDetailCard(data);
       tickCountdowns();
     }
 

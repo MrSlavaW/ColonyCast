@@ -43,6 +43,23 @@ button { font-family: var(--cc-font); }
 .balance { color: var(--cc-gold); font-weight: 700; font-size: 14px; }
 
 .view { padding: 12px 14px; overflow-y: auto; min-height: 190px; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
+
+/* Character card slides out to the left of the overlay window. */
+.cc-pawn-card {
+  position: fixed;
+  right: calc(min(560px, 100vw - 24px) + 20px);
+  bottom: 64px;
+  width: 300px;
+  max-height: min(640px, calc(100vh - 130px));
+  overflow-y: auto;
+  margin-bottom: 0;
+  z-index: 30;
+  box-shadow: var(--cc-shadow);
+  scrollbar-width: thin; scrollbar-color: #3a4a63 transparent;
+}
+@media (max-width: 900px) {
+  .cc-pawn-card { right: 12px; left: 12px; width: auto; bottom: auto; top: 8px; }
+}
 .view::-webkit-scrollbar { width: 8px; }
 .view::-webkit-scrollbar-thumb { background: #3a4a63; border-radius: 4px; }
 .view[hidden] { display: none; }

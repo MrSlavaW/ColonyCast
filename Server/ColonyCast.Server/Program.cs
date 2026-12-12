@@ -579,6 +579,16 @@ app.MapGet("/twitch/colonists", (HttpRequest req) =>
     });
 });
 
+app.MapGet("/twitch/colonists/{thingId}/profile", (string thingId, HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    var ch = store.Channel(u.ChannelId);
+    if (!ch.PublicRoster) return Results.Json(new { error = "roster_hidden" }, statusCode: 403);
+    string? json = ch.GetProfileJson(thingId);
+    if (string.IsNullOrEmpty(json)) return Results.NotFound(new { error = "no profile" });
+    return Results.Content(json, "application/json");
+});
+
 app.MapPost("/twitch/colonists/settings", async (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
@@ -1253,6 +1263,7 @@ public sealed class ColonistRosterEntry
     public string? thingId { get; set; }
     public string? name { get; set; }
     public string? status { get; set; } // alive | dead | gone
+    public JsonElement? profile { get; set; } // opaque snapshot, stored as-is
 }
 
 public sealed class ColonistSyncRequest
@@ -1380,6 +1391,9 @@ public sealed class ColonistRow
     public string? displayName { get; set; }
     public string? boundSource { get; set; }
     public string? updatedAt { get; set; }
+
+    [JsonIgnore]
+    public string? profileJson { get; set; }
 }
 
 // ---- Polls -------------------------------------------------------------------
@@ -1738,6 +1752,7 @@ public sealed class ServerStore
         AddColumnIfMissing("channels", "stream_started_at", "TEXT");
         AddColumnIfMissing("channels", "purchase_limit", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("channels", "purchase_limit_mode", "TEXT NOT NULL DEFAULT 'items'");
+        AddColumnIfMissing("colonists", "profile_json", "TEXT");
 
         // Colonists: migrate pre-colony-scoped table (PK without colony_id) in place.
         {
@@ -2084,7 +2099,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at FROM colonists WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at, profile_json FROM colonists WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             while (r.Read())
@@ -2099,7 +2114,8 @@ public sealed class ChannelState
                     opaqueId = r.IsDBNull(5) ? null : r.GetString(5),
                     displayName = r.IsDBNull(6) ? null : r.GetString(6),
                     boundSource = r.IsDBNull(7) ? null : r.GetString(7),
-                    updatedAt = r.IsDBNull(8) ? null : r.GetString(8)
+                    updatedAt = r.IsDBNull(8) ? null : r.GetString(8),
+                    profileJson = r.IsDBNull(9) ? null : r.GetString(9)
                 };
                 ch._colonists[row.colonyId + "|" + row.thingId] = row;
             }
@@ -2725,12 +2741,13 @@ public sealed class ChannelState
         using var conn = OpenDb(_dbPath);
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
-            INSERT INTO colonists (channel_id, colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at)
-            VALUES ($cid, $colony, $thing, $name, $status, $uid, $opaque, $display, $source, $updated)
+            INSERT INTO colonists (channel_id, colony_id, thing_id, name, status, user_id, opaque_id, display_name, bound_source, updated_at, profile_json)
+            VALUES ($cid, $colony, $thing, $name, $status, $uid, $opaque, $display, $source, $updated, $profile)
             ON CONFLICT(channel_id, colony_id, thing_id) DO UPDATE SET
                 name=excluded.name, status=excluded.status, user_id=excluded.user_id,
                 opaque_id=excluded.opaque_id, display_name=excluded.display_name,
-                bound_source=excluded.bound_source, updated_at=excluded.updated_at
+                bound_source=excluded.bound_source, updated_at=excluded.updated_at,
+                profile_json = COALESCE(excluded.profile_json, colonists.profile_json)
             """;
         cmd.Parameters.AddWithValue("$cid", ChannelId);
         cmd.Parameters.AddWithValue("$colony", row.colonyId);
@@ -2742,6 +2759,7 @@ public sealed class ChannelState
         cmd.Parameters.AddWithValue("$display", (object?)row.displayName ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$source", (object?)row.boundSource ?? DBNull.Value);
         cmd.Parameters.AddWithValue("$updated", (object?)row.updatedAt ?? DBNull.Value);
+        cmd.Parameters.AddWithValue("$profile", (object?)row.profileJson ?? DBNull.Value);
         cmd.ExecuteNonQuery();
     }
 
@@ -2777,11 +2795,24 @@ public sealed class ChannelState
                     row.updatedAt = NowIso();
                     if (row.status == "archived") newlyArchived.Add(row.thingId);
                 }
+                if (e.profile != null && e.profile.Value.ValueKind != JsonValueKind.Null)
+                    row.profileJson = e.profile.Value.GetRawText();
                 PersistColonist(row);
                 synced++;
             }
             if (newlyArchived.Count > 0) CancelRafflesForArchivedColonists(newlyArchived);
             return synced;
+        }
+    }
+
+    // Latest character profile JSON for a colonist in the active colony.
+    public string? GetProfileJson(string thingId)
+    {
+        lock (_lock)
+        {
+            string colony = _activeColonyId ?? "legacy";
+            if (_colonists.TryGetValue(colony + "|" + thingId, out var row)) return row.profileJson;
+            return null;
         }
     }
 
