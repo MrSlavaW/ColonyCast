@@ -102,8 +102,9 @@ namespace ColonyCast
             Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width, 44f),
                 "Pairing: open the ColonyCast extension configuration page on your Twitch channel, " +
                 "copy the secret there and paste it into the Secret field below.");
-            // Reuse the Mod settings page content (status/secret/URL/loyalty/silver).
-            var shifted = new Rect(inRect.x, inRect.y + 20f, inRect.width, inRect.height);
+            // Reuse the Mod settings page content (status/secret/URL/loyalty/silver),
+            // starting below the pairing hint.
+            var shifted = new Rect(inRect.x, inRect.y + 40f, inRect.width, inRect.height);
             settingsPage.DoWindowContents(shifted);
         }
 

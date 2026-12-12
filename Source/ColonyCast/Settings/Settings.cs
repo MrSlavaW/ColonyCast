@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using ColonyCast.API;
 using ColonyCast.Settings;
 using RimWorld;
@@ -24,10 +23,9 @@ namespace ColonyCast
         public static bool initialiseSuccessful = false;
 
         bool showSecret = false;
+        string silverBuffer;
 
         public static int silverAwardPoints = -1;
-
-        private static float defaultWidth = 200f;
 
         public override void ExposeData()
         {
@@ -39,162 +37,113 @@ namespace ColonyCast
 
         }
 
+        // Single aligned layout used both on the RimWorld Mod settings page and
+        // inside the ColonyCast tab window (gear button). Origin-relative.
         public void DoWindowContents(Rect rect)
         {
-            // Origin-relative so the same content can render inside the
-            // ColonyCast tab window as well as the Mod settings page.
-            Rect accountLinkHeader = new Rect(rect.x, rect.y + 32f, rect.width, 64f);
-            Widgets.Label(accountLinkHeader, "<size=32>Account Link</size>");
+            float labelW = 170f;
+            float gap = 10f;
+            float fieldX = rect.x + labelW + gap;
+            // Secret field shrinks on narrow pages so Show/Paste stay on-row.
+            float secretFieldW = Mathf.Clamp(rect.width - labelW - gap - 88f - 168f, 150f, 280f);
+            float urlW = Mathf.Clamp(rect.width - labelW - gap - 8f, 200f, 360f);
 
-            Rect statusGroup = new Rect(rect.x, accountLinkHeader.y + accountLinkHeader.height + 10f, rect.width, 48f);
+            float y = rect.y + 6f;
 
-            GUI.BeginGroup(statusGroup);
+            Text.Font = GameFont.Medium;
+            Widgets.Label(new Rect(rect.x, y, rect.width, 26f), "Connection");
+            Text.Font = GameFont.Small;
+            y += 34f;
 
-            Rect statusLabel = new Rect(0, 0, defaultWidth, 24f);
-            Rect connectionButton = new Rect(defaultWidth + WidgetRow.LabelGap, 24f, defaultWidth, 24f);
-            Widgets.Label(statusLabel, "Status:");
-            statusLabel.x += statusLabel.width + WidgetRow.LabelGap;
-            if (initialiseSuccessful)
+            // Status + connect/reconnect
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Status:");
+            Widgets.Label(new Rect(fieldX, y, 160f, 24f),
+                initialiseSuccessful ? "<color=green>Connected!</color>" : "<color=red>Disconnected</color>");
+            if (Widgets.ButtonText(new Rect(fieldX + 170f, y - 2f, 130f, 26f),
+                    initialiseSuccessful ? "Reconnect" : "Connect"))
             {
-                Widgets.Label(statusLabel, "<color=green>Connected!</color>");
-
-                if (Widgets.ButtonText(connectionButton, "Reconnect"))
-                {
-                    ServerInitialise.Init();
-                }
+                ServerInitialise.Init();
             }
-            else
-            {
-                Widgets.Label(statusLabel, "<color=red>Disconnected</color>");
+            y += 34f;
 
-                if (Widgets.ButtonText(connectionButton, "Connect"))
-                {
-                    ServerInitialise.Init();
-                }
-            }
-
-            GUI.EndGroup();
-
-            Rect secretGroup = new Rect(rect.x, statusGroup.y + statusGroup.height + 20f, rect.width, 72f);
-
-            GUI.BeginGroup(secretGroup);
-
-            Rect secretLabel = new Rect(0, 0, defaultWidth, 24f);
-            Rect pasteButton = new Rect(defaultWidth, 24f, defaultWidth, 24f);
-            Rect warningLabel = new Rect(0, 48, 400f, 24f);
-
-            Widgets.Label(secretLabel, "Secret:");
-            secretLabel.x = secretLabel.width + WidgetRow.LabelGap;
-            
+            // Secret + show/hide + paste
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Secret:");
+            var secretRect = new Rect(fieldX, y, secretFieldW, 26f);
             if (showSecret)
             {
-                secret = Widgets.TextField(secretLabel, secret);
+                secret = Widgets.TextField(secretRect, secret);
             }
             else
             {
-                Widgets.Label(secretLabel, new string('*', secret.Length));
+                Widgets.Label(secretRect, new string('*', secret.Length));
             }
-
-            secretLabel.x += secretLabel.width + WidgetRow.LabelGap;
-            if (!showSecret && Widgets.ButtonText(secretLabel, "Show"))
+            float bx = fieldX + secretFieldW + gap;
+            if (Widgets.ButtonText(new Rect(bx, y - 2f, 80f, 26f), showSecret ? "Hide" : "Show"))
             {
-                showSecret = true;
+                showSecret = !showSecret;
             }
-            else if (Widgets.ButtonText(secretLabel, "Hide"))
-            {
-                showSecret = false;
-            }
-
-            if (Widgets.ButtonText(pasteButton, "Paste from Clipboard"))
+            bx += 88f;
+            if (Widgets.ButtonText(new Rect(bx, y - 2f, 160f, 26f), "Paste from Clipboard"))
             {
                 secret = GUIUtility.systemCopyBuffer;
             }
+            y += 30f;
+            Widgets.Label(new Rect(fieldX, y, 420f, 20f),
+                "<color=red>Warning: Do not show your secret on stream!</color>");
+            y += 32f;
 
-            Widgets.Label(warningLabel, "<color=red>Warning: Do not show your secret on stream!</color>");
-
-            GUI.EndGroup();
-
-            Rect urlGroup = new Rect(rect.x, secretGroup.y + secretGroup.height + 10f, rect.width, 24f);
-            GUI.BeginGroup(urlGroup);
-            Rect urlLabel = new Rect(0, 0, defaultWidth, 24f);
-            Widgets.Label(urlLabel, "Server URL:");
-            urlLabel.x += urlLabel.width + WidgetRow.LabelGap;
-            string newUrl = Widgets.TextField(urlLabel, serverUrl);
+            // Server URL
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Server URL:");
+            string newUrl = Widgets.TextField(new Rect(fieldX, y, urlW, 26f), serverUrl);
             if (newUrl != serverUrl)
             {
                 serverUrl = newUrl;
                 ColonyCastAPI.ChangeBaseURL(serverUrl);
             }
-            GUI.EndGroup();
+            y += 44f;
 
-            Rect loyaltyStoreHeader = new Rect(rect.x, urlGroup.y + urlGroup.height + 10f, rect.width, 64f);
-            Widgets.Label(loyaltyStoreHeader, "<size=32>Loyalty Settings</size>");
-
-            Rect itemStoreGroup = new Rect(rect.x, loyaltyStoreHeader.y + loyaltyStoreHeader.height + 10f, rect.width, 24f);
+            Text.Font = GameFont.Medium;
+            Widgets.Label(new Rect(rect.x, y, rect.width, 26f), "Loyalty Store");
+            Text.Font = GameFont.Small;
+            y += 34f;
 
             if (CommandOptionListController.commandOptionList != null)
             {
-                GUI.BeginGroup(itemStoreGroup);
-
-                Rect itemLabel = new Rect(0, 0, defaultWidth, 24f);
-                Widgets.Label(itemLabel, "Loyalty Store Items:");
-
-                itemLabel.x += itemLabel.width + WidgetRow.LabelGap;
-
-                if (Widgets.ButtonText(itemLabel, "Items"))
+                Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Store items:");
+                if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 150f, 26f), "Items"))
                 {
-                    CommandOptionSettings window = new CommandOptionSettings();
+                    var window = new CommandOptionSettings();
                     Find.WindowStack.TryRemove(window.GetType());
                     Find.WindowStack.Add(window);
                 }
-
-                itemLabel.x += itemLabel.width + WidgetRow.LabelGap;
-                if (Widgets.ButtonText(itemLabel, "Reset")) {
-                    ResetCommandOptionsModal window = new ResetCommandOptionsModal();
+                if (Widgets.ButtonText(new Rect(fieldX + 160f, y - 2f, 110f, 26f), "Reset prices"))
+                {
+                    var window = new ResetCommandOptionsModal();
                     Find.WindowStack.TryRemove(window.GetType());
                     Find.WindowStack.Add(window);
                 }
-
-                GUI.EndGroup();
             }
             else
             {
-                Widgets.Label(itemStoreGroup, "Cannot edit items without proper connection to ColonyCast Servers");
+                Widgets.Label(new Rect(fieldX, y, 460f, 24f),
+                    "Cannot edit items without proper connection to ColonyCast Servers");
             }
+            y += 34f;
 
-            Rect silversPerGroup = new Rect(rect.x, itemStoreGroup.y + itemStoreGroup.height + 10f, rect.width, 24f);
-            GUI.BeginGroup(silversPerGroup);
-
-            Rect silverLabel = new Rect(0, 0, defaultWidth, 24f);
-            Widgets.Label(silverLabel, "Silver per 2 minutes:");
-
-            silverLabel.x += silverLabel.width + WidgetRow.LabelGap;
-
-            string silverAwardPointsBuffer = silverAwardPoints.ToString();
-            Widgets.TextFieldNumeric(silverLabel, ref silverAwardPoints, ref silverAwardPointsBuffer);
-
-            silverLabel.x += silverLabel.width + WidgetRow.LabelGap;
-
-            if (Widgets.ButtonText(silverLabel, "Update on Server"))
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Silver per 2 minutes:");
+            if (silverBuffer == null) silverBuffer = silverAwardPoints.ToString();
+            Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref silverAwardPoints, ref silverBuffer);
+            if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
             {
                 ColonyCastAPI.PostConfig();
             }
+            y += 46f;
 
-            GUI.EndGroup();
-
-            Rect AdditionalInfoGroup = new Rect(rect.x, silversPerGroup.y + 70f, rect.width, 50f);
-            GUI.BeginGroup(AdditionalInfoGroup);
-
-            Rect additionalInfoLabel = new Rect(0, 0, 2 * defaultWidth, 24f);
-            Widgets.Label(additionalInfoLabel, "Did you know that the ColonyCast mod is now open source?");
-
-            Rect githubLinkLabel = new Rect(2 * defaultWidth + 2 * WidgetRow.LabelGap, 0, defaultWidth, 24f);
-            if(Widgets.ButtonText(githubLinkLabel, "Check it out here"))
+            Widgets.Label(new Rect(rect.x, y, 300f, 24f), "ColonyCast is open source:");
+            if (Widgets.ButtonText(new Rect(rect.x + 310f, y - 2f, 180f, 26f), "GitHub repository"))
             {
                 Application.OpenURL("https://github.com/Better-Scenes/RimConnect-mod");
             }
-
-            GUI.EndGroup();
         }
     }
 }
