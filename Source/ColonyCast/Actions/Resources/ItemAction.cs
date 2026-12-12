@@ -115,10 +115,9 @@ namespace ColonyCast
 
         public override float MarketValueOf(int amount, string boughtBy)
         {
-            // Generating race pawns would bind/destroy side effects; pawns are
-            // not convertible in v1 (Place/Refund/Delete still available).
-            if (thingDef.race != null) return -1f;
-            return SumAndDestroy(GenerateThings(amount, boughtBy));
+            // Price a sample roll with boughtBy="Poll": race generation then
+            // skips BindSpawnedPawns, so pricing has no binding side effects.
+            return SumAndDestroy(GenerateThings(amount, "Poll"));
         }
 
 
