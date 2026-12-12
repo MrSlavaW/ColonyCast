@@ -51,7 +51,9 @@ button { font-family: var(--cc-font); }
    Relative anchoring is immune to the test harness's scaled capture. */
 .cc-pawn-wrap {
   position: absolute;
-  right: 100%;
+  /* Card flush to the window's left edge; the detached strip (50px + 8px gap)
+     overlaps the window edge above it. */
+  right: calc(100% - 58px);
   bottom: 54px;
   width: 354px;
   max-height: min(640px, calc(100vh - 130px));
