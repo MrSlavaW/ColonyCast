@@ -534,12 +534,15 @@ app.MapGet("/twitch/colonists", (HttpRequest req) =>
     var mine = all.Where(r =>
         (!string.IsNullOrEmpty(u.UserId) && r.userId == u.UserId) ||
         (!string.IsNullOrEmpty(u.OpaqueId) && r.opaqueId == u.OpaqueId)).ToList();
+    // Full-section hide: when the streamer hides Colonists, viewers get no
+    // roster, no own-colonist block and no raffles (flag still named publicRoster).
+    bool visible = ch.PublicRoster;
     return Results.Ok(new
     {
-        mine,
-        all = ch.PublicRoster ? all : new List<ColonistRow>(),
-        publicRoster = ch.PublicRoster,
-        raffles = ch.ListRaffleViews(IdentityKey(u)),
+        mine = visible ? mine : new List<ColonistRow>(),
+        all = visible ? all : new List<ColonistRow>(),
+        publicRoster = visible,
+        raffles = visible ? ch.ListRaffleViews(IdentityKey(u)) : new List<RaffleView>(),
         sessionActive = ch.SessionActive
     });
 });
@@ -576,6 +579,7 @@ app.MapPost("/twitch/raffles", async (HttpRequest req) =>
 app.MapPost("/twitch/raffles/{id:guid}/enter", async (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    if (!store.Channel(u.ChannelId).PublicRoster) return Results.Json(new { error = "roster_hidden" }, statusCode: 403);
     if (SessionGate(u.ChannelId) is { } gate) return gate;
     RaffleEnterRequest? enterBody = null;
     try { enterBody = await req.ReadFromJsonAsync<RaffleEnterRequest>(); } catch { /* body optional */ }
@@ -598,6 +602,7 @@ app.MapPost("/twitch/raffles/{id:guid}/enter", async (Guid id, HttpRequest req) 
 app.MapPost("/twitch/raffles/{id:guid}/leave", (Guid id, HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
+    if (!store.Channel(u.ChannelId).PublicRoster) return Results.Json(new { error = "roster_hidden" }, statusCode: 403);
     if (SessionGate(u.ChannelId) is { } gate) return gate;
     var ch = store.Channel(u.ChannelId);
     var raffle = ch.FindRaffle(id);

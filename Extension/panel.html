@@ -22,7 +22,7 @@
     <div id="lastResult"></div>
   </div>
 
-  <div class="card">
+  <div class="card" id="colonistsCard">
     <strong>Colonists</strong>
     <div id="colonistsContent"><span class="muted">Connecting…</span></div>
   </div>
@@ -78,7 +78,15 @@
       });
 
       var colonistsWidget = ColonyCastUI.createColonists({
-        containerEl: document.getElementById('colonistsContent')
+        containerEl: document.getElementById('colonistsContent'),
+        onData: function (data) {
+          // Whole-section hide: card disappears for non-privileged viewers.
+          var card = document.getElementById('colonistsCard');
+          if (!card || !data) return;
+          var role = window.ColonyCast && window.ColonyCast.state.role;
+          var privileged = role === 'broadcaster' || role === 'moderator' || role === 'editor';
+          card.style.display = (!data.publicRoster && !privileged) ? 'none' : '';
+        }
       });
 
       if (window.ColonyCast && window.ColonyCast.onBroadcast) {

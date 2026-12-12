@@ -81,6 +81,7 @@ button { font-family: var(--cc-font); }
 
 .admin-label { display: block; font-size: 12px; color: var(--cc-muted); margin-bottom: 8px; }
 .admin-label input { width: 100%; box-sizing: border-box; margin-top: 4px; }
+.admin-label input[type="checkbox"] { width: auto; margin: 0 6px 0 0; vertical-align: -2px; accent-color: var(--cc-accent); }
 
 /* Admin form controls: same treatment as the Live page (design tokens),
    instead of falling back to UA-default widgets inside the overlay iframe. */

@@ -106,7 +106,14 @@
   });
 
   var colonistsWidget = ColonyCastUI.createColonists({
-    containerEl: document.getElementById('colonistsContent')
+    containerEl: document.getElementById('colonistsContent'),
+    onData: function (data) {
+      // Whole-section hide: non-privileged viewers lose the Colonists tab entirely.
+      if (!tabColonists || !data) return;
+      var hiddenFromMe = !data.publicRoster && !isPrivilegedRole();
+      tabColonists.style.display = hiddenFromMe ? 'none' : '';
+      if (hiddenFromMe && !colonistsView.hidden) showTab('votes');
+    }
   });
 
   // ---- Administration (privileged roles only; server enforces too) ----
@@ -218,7 +225,7 @@
       })
       .then(function (res) {
         if (!res.ok) throw new Error(res.d.error || 'save failed');
-        msgEl.textContent = checkbox.checked ? 'Roster is visible to viewers.' : 'Roster is hidden from viewers.';
+        msgEl.textContent = checkbox.checked ? 'Colonists section is visible to viewers.' : 'Colonists section is hidden from viewers.';
         colonistsWidget.load();
       })
       .catch(function (err) {

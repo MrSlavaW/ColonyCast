@@ -1018,6 +1018,7 @@ window.ColonyCastUI = (function () {
 
     function render(data) {
       if (data && data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
+      if (opts.onData) { try { opts.onData(data); } catch (e) {} }
       var root = opts.containerEl;
       var scroller = findScroller();
       var savedScrollTop = scroller ? scroller.scrollTop : 0;
@@ -1108,7 +1109,7 @@ window.ColonyCastUI = (function () {
       } else if (!data.mine || !data.mine.length) {
         var hidden = document.createElement('div');
         hidden.className = 'muted';
-        hidden.textContent = 'Roster is hidden by the streamer.';
+        hidden.textContent = 'Colonists section is hidden by the streamer.';
         root.appendChild(hidden);
       }
 
