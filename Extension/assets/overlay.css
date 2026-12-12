@@ -47,7 +47,7 @@ button { font-family: var(--cc-font); }
 /* Character card + detached switch strip slide out left of the overlay window. */
 .cc-pawn-wrap {
   position: fixed;
-  right: calc(min(560px, 100vw - 24px) + 20px);
+  right: calc(min(560px, 100vw - 24px) + 12px); /* flush against the window's left edge */
   /* window bottom sits above the 46px toggle + 8px gap inside the 64px anchor */
   bottom: 118px;
   width: 354px;
