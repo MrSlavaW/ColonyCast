@@ -1031,6 +1031,7 @@ window.ColonyCastUI = (function () {
     var sessionActive = true;
     var selectedThingId = null;
     var cardTab = 'main';
+    var mainCardHeight = 0;
     var lastData = null;
     var profileCache = {};
     var profileFailed = {};
@@ -1047,7 +1048,7 @@ window.ColonyCastUI = (function () {
     function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
 
     function selectColonist(thingId) {
-      if (thingId !== selectedThingId) cardTab = 'main';
+      if (thingId !== selectedThingId) { cardTab = 'main'; mainCardHeight = 0; }
       selectedThingId = thingId;
       if (thingId && !profileCache[thingId] && !profileFailed[thingId]) fetchProfile(thingId);
       if (lastData) render(lastData);
@@ -1262,17 +1263,18 @@ window.ColonyCastUI = (function () {
         });
         strip.appendChild(b);
       });
-      var closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'cc-pawn-tab cc-pawn-tab-close';
-      closeBtn.textContent = '✕';
-      closeBtn.title = 'Close';
-      closeBtn.addEventListener('click', function () { selectColonist(null); });
-      strip.appendChild(closeBtn);
       wrap.appendChild(strip);
 
       // Panel layout: card block above the list. Overlay CSS fixes the wrap left of the window.
       opts.containerEl.insertBefore(wrap, opts.containerEl.firstChild);
+
+      // Health sub-tab mirrors the main card height (measured on main view).
+      requestAnimationFrame(function () {
+        try {
+          if (cardTab === 'main' && card.offsetHeight > 0) mainCardHeight = card.offsetHeight;
+          else if (cardTab === 'health' && mainCardHeight > 0) card.style.height = mainCardHeight + 'px';
+        } catch (e) {}
+      });
 
 
       // Strip stays a compact block at the card top (CSS align-self:flex-start).
