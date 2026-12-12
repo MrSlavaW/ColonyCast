@@ -1146,7 +1146,10 @@ window.ColonyCastUI = (function () {
           profile.traits.forEach(function (t) {
             var chip = document.createElement('span');
             chip.className = 'cc-pawn-chip';
-            chip.textContent = t;
+            var label = typeof t === 'string' ? t : (t.label || '');
+            chip.textContent = label;
+            var desc = typeof t === 'string' ? null : t.description;
+            chip.title = desc && desc !== label ? (label + ' — ' + desc) : label;
             chips.appendChild(chip);
           });
           traitsSec.appendChild(chips);

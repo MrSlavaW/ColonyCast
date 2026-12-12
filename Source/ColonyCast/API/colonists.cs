@@ -19,10 +19,16 @@ namespace ColonyCast
         public int ageYears { get; set; }
         public string backstoryChild { get; set; }
         public string backstoryAdulthood { get; set; }
-        public List<string> traits { get; set; }
+        public List<ProfileTrait> traits { get; set; }
         public List<string> incapableOf { get; set; }
         public List<ProfileSkill> skills { get; set; }
         public ProfileHealth health { get; set; }
+    }
+
+    public class ProfileTrait
+    {
+        public string label { get; set; }
+        public string description { get; set; }
     }
 
     public class ProfileSkill

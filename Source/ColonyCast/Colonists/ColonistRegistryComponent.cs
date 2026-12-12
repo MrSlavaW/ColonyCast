@@ -246,7 +246,7 @@ namespace ColonyCast
                     ageYears = (int)Math.Round(p.ageTracker.AgeBiologicalYearsFloat),
                     backstoryChild = p.story?.Childhood?.title ?? p.story?.Childhood?.defName,
                     backstoryAdulthood = p.story?.Adulthood?.title ?? p.story?.Adulthood?.defName,
-                    traits = new List<string>(),
+                    traits = new List<ProfileTrait>(),
                     incapableOf = new List<string>(),
                     skills = new List<ProfileSkill>()
                 };
@@ -255,7 +255,8 @@ namespace ColonyCast
                     foreach (var t in p.story.traits.allTraits)
                     {
                         string label = t.LabelCap;
-                        if (!string.IsNullOrEmpty(label)) prof.traits.Add(label);
+                        if (!string.IsNullOrEmpty(label))
+                            prof.traits.Add(new ProfileTrait { label = label, description = t.def?.description });
                     }
                 }
                 foreach (var wt in DefDatabase<WorkTypeDef>.AllDefs)
