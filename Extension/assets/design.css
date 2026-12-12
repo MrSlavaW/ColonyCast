@@ -310,7 +310,7 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-skill-bar i { display: block; height: 100%; background: #8fa3bf; }
 .cc-skill-bar i.minor { background: #c9a13b; }
 .cc-skill-bar i.major { background: var(--cc-gold); }
-.cc-skill-level { flex: none; width: 20px; text-align: right; font-weight: 700; }
+.cc-skill-level { flex: none; width: 38px; text-align: right; font-weight: 700; }
 .cc-raffle-card {
   background: var(--cc-panel-2); border: 1px solid var(--cc-accent);
   border-radius: var(--cc-radius); padding: 12px; margin-bottom: 12px;
