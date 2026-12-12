@@ -10,6 +10,7 @@ namespace ColonyCast.API
     {
 #pragma warning disable IDE1006 // Naming Styles
         public int silverAwardPoints { get; set; }
+        public int purchaseLimit { get; set; }
 
 
         //public int silverAwardTimeMs { get; set; }

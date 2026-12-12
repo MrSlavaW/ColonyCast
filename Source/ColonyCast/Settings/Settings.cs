@@ -24,8 +24,12 @@ namespace ColonyCast
 
         bool showSecret = false;
         string silverBuffer;
+        string limitBuffer;
 
         public static int silverAwardPoints = -1;
+
+        // Items a viewer may buy per stream session; 0 = unlimited.
+        public static int purchaseLimit = 0;
 
         public override void ExposeData()
         {
@@ -34,6 +38,7 @@ namespace ColonyCast
             Scribe_Values.Look<string>(ref secret, "secret", "", true);
             Scribe_Values.Look<string>(ref serverUrl, "serverUrl", BASE_URL, true);
             Scribe_Values.Look(ref silverAwardPoints, "silverAwardPoints");
+            Scribe_Values.Look(ref purchaseLimit, "purchaseLimit", 0);
 
         }
 
@@ -130,14 +135,29 @@ namespace ColonyCast
             }
             y += 34f;
 
-            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Silver per 2 minutes:");
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Silver per 5 minutes:");
             if (silverBuffer == null) silverBuffer = silverAwardPoints.ToString();
             Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref silverAwardPoints, ref silverBuffer);
             if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
             {
                 ColonyCastAPI.PostConfig();
             }
-            y += 46f;
+            y += 34f;
+
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Purchase limit per stream:");
+            if (limitBuffer == null) limitBuffer = purchaseLimit.ToString();
+            Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref purchaseLimit, ref limitBuffer);
+            if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
+            {
+                ColonyCastAPI.PostConfig();
+            }
+            if (Widgets.ButtonText(new Rect(fieldX + 270f, y - 2f, 150f, 26f), "Reset limits"))
+            {
+                ColonyCastAPI.ResetPurchaseLimits();
+            }
+            y += 28f;
+            Widgets.Label(new Rect(fieldX, y, 520f, 20f), "Items per viewer per stream; 0 = unlimited. Resets on a new stream.");
+            y += 26f;
 
             Widgets.Label(new Rect(rect.x, y, 300f, 24f), "ColonyCast is open source:");
             if (Widgets.ButtonText(new Rect(rect.x + 310f, y - 2f, 180f, 26f), "GitHub repository"))

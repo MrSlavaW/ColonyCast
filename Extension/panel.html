@@ -30,6 +30,7 @@
   <div class="card">
     <strong>Loyalty store</strong>
     <div>Balance: <strong id="balance" class="balance-num"></strong></div>
+    <div id="purchaseLimitInfo" class="muted purchase-limit" hidden></div>
     <div class="store-toolbar">
       <input id="storeSearch" type="search" placeholder="Search items…" />
       <button type="button" id="storeFilterBtn" class="filter-btn" aria-label="Toggle filters" aria-expanded="false">
@@ -73,6 +74,7 @@
         chipsEl: document.getElementById('storeChips'),
         affordableEl: document.getElementById('storeAffordable'),
         mode: 'list',
+        limitEl: document.getElementById('purchaseLimitInfo'),
         onBalance: function (n) { ColonyCastUI.setBalanceText(balanceEl, n); },
         onFilterStateChange: function (active) { filterBtn.classList.toggle('has-filter', active); }
       });

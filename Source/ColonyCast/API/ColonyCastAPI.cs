@@ -311,6 +311,19 @@ namespace ColonyCast
         }
 
         // Manual bind by typed Twitch login; server resolves login -> user_id.
+        public static bool ResetPurchaseLimits()
+        {
+            bool ok = Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "mod/purchase-limit/reset"))
+                {
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+            if (!ok) Log.Warning("ColonyCast: failed to reset purchase limits on server.");
+            return ok;
+        }
+
         public static bool RefundSilver(string buyerKey, int amount)
         {
             return Run(async () =>
@@ -410,6 +423,7 @@ namespace ColonyCast
             if (config != null)
             {
                 ColonyCastSettings.silverAwardPoints = config.silverAwardPoints;
+                ColonyCastSettings.purchaseLimit = config.purchaseLimit;
             }
             else
             {
@@ -423,7 +437,7 @@ namespace ColonyCast
             {
                 using (var request = AuthedRequest(HttpMethod.Post, "loyalty/config"))
                 {
-                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints });
+                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints, purchaseLimit = ColonyCastSettings.purchaseLimit });
                     return await SendAsync(request).ConfigureAwait(false);
                 }
             });

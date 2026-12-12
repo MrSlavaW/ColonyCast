@@ -101,6 +101,7 @@
     chipsEl: document.getElementById('storeChips'),
     affordableEl: document.getElementById('storeAffordable'),
     mode: 'grid',
+    limitEl: document.getElementById('purchaseLimitInfo'),
     onBalance: setBalanceDisplay,
     onFilterStateChange: function (active) { filterBtn.classList.toggle('has-filter', active); }
   });

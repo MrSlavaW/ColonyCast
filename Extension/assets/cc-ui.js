@@ -333,6 +333,28 @@ window.ColonyCastUI = (function () {
 
     function onBalance() { if (opts.onBalance) opts.onBalance(balance); }
 
+    // Per-stream purchase limit (0 = unlimited, server-enforced). Shown in the
+    // host page via opts.limitEl only while the limit mode is enabled.
+    var purchaseLimit = 0;
+    var purchasesRemaining = null;
+    function updateLimitInfo(data) {
+      if (!data) return;
+      if (data.purchaseLimit !== undefined) purchaseLimit = data.purchaseLimit || 0;
+      if (data.purchasesRemaining !== undefined) purchasesRemaining = data.purchasesRemaining;
+      if (opts.limitEl) {
+        if (purchaseLimit > 0 && purchasesRemaining != null) {
+          opts.limitEl.textContent = 'Purchases left this stream: ' + purchasesRemaining + ' / ' + purchaseLimit;
+          opts.limitEl.hidden = false;
+        } else {
+          opts.limitEl.textContent = '';
+          opts.limitEl.hidden = true;
+        }
+      }
+    }
+    function overLimit(qty) {
+      return purchasesRemaining != null && qty > purchasesRemaining;
+    }
+
     var favHashes = loadFavouriteHashes();
     function isFav(hash) { return favHashes.has(hash); }
     function toggleFav(item) {
@@ -401,6 +423,7 @@ window.ColonyCastUI = (function () {
       }).then(function (res) {
         if (res.ok) {
           balance = res.data.balance;
+          updateLimitInfo(res.data);
           onBalance();
           load();
         } else if (res.status === 429) {
@@ -456,7 +479,7 @@ window.ColonyCastUI = (function () {
           btn.appendChild(silverIconEl());
           btn.appendChild(document.createTextNode(String(total)));
         }
-        btn.disabled = cooling || !sessionActive || balance < total;
+        btn.disabled = cooling || !sessionActive || balance < total || overLimit(getQty(item.actionHash));
       }
       card.appendChild(createQtyControl(item, function () { refreshBtn(); }, false));
       btn.addEventListener('click', function () { buy(item, getQty(item.actionHash), refreshBtn); });
@@ -492,7 +515,7 @@ window.ColonyCastUI = (function () {
       btn.textContent = 'Buy';
       function refreshBtn() {
         var cooling = Date.now() < (cooldownUntil[item.actionHash] || 0);
-        btn.disabled = cooling || !sessionActive || balance < item.costSilverStore * getQty(item.actionHash);
+        btn.disabled = cooling || !sessionActive || balance < item.costSilverStore * getQty(item.actionHash) || overLimit(getQty(item.actionHash));
       }
       row.appendChild(createQtyControl(item, function () { refreshBtn(); }, true));
       btn.addEventListener('click', function () { buy(item, getQty(item.actionHash), refreshBtn); });
@@ -552,6 +575,7 @@ window.ColonyCastUI = (function () {
         .then(function (data) {
           if (data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
           balance = data.balance;
+          updateLimitInfo(data);
           allItems = data.items;
           onBalance();
           buildChips();
@@ -568,6 +592,7 @@ window.ColonyCastUI = (function () {
           if (!data) return;
           if (data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
           balance = data.balance;
+          updateLimitInfo(data);
           onBalance();
           render();
         })
