@@ -234,6 +234,35 @@ namespace ColonyCast
             }
         }
 
+        // Full in-game trait tooltip text: degree description + stat effects.
+        private static string TraitFullDescription(RimWorld.Trait t)
+        {
+            var parts = new List<string>();
+            var dd = t.CurrentData;
+            if (dd != null)
+            {
+                if (!string.IsNullOrEmpty(dd.description)) parts.Add(dd.description);
+                if (dd.statOffsets != null)
+                {
+                    foreach (var o in dd.statOffsets)
+                    {
+                        if (o.stat == null) continue;
+                        parts.Add($"{o.stat.label}: {(o.value >= 0f ? "+" : "")}{o.value.ToString("0.##")}");
+                    }
+                }
+                if (dd.statFactors != null)
+                {
+                    foreach (var f in dd.statFactors)
+                    {
+                        if (f.stat == null || Math.Abs(f.value - 1f) < 0.001f) continue;
+                        parts.Add($"{f.stat.label}: {((f.value - 1f) * 100f).ToString("+0;-0")}%");
+                    }
+                }
+            }
+            if (parts.Count == 0 && !string.IsNullOrEmpty(t.def?.description)) parts.Add(t.def.description);
+            return parts.Count > 0 ? string.Join("\n", parts) : null;
+        }
+
         // Vanilla character-card snapshot for the webclient profile view.
         // Modded traits/backstories/skills/hediffs come through their defs.
         private static PawnProfile BuildProfile(Pawn p)
@@ -256,13 +285,17 @@ namespace ColonyCast
                     {
                         string label = t.LabelCap;
                         if (!string.IsNullOrEmpty(label))
-                            prof.traits.Add(new ProfileTrait { label = label, description = t.def?.description });
+                            prof.traits.Add(new ProfileTrait { label = label, description = TraitFullDescription(t) });
                     }
                 }
                 foreach (var wt in DefDatabase<WorkTypeDef>.AllDefs)
                 {
                     if (p.WorkTagIsDisabled(wt.workTags))
-                        prof.incapableOf.Add(wt.label);
+                    {
+                        string label = !string.IsNullOrEmpty(wt.labelShort) ? wt.labelShort
+                            : !string.IsNullOrEmpty(wt.label) ? wt.label : wt.defName;
+                        prof.incapableOf.Add(label);
+                    }
                 }
                 if (p.skills != null)
                 {
