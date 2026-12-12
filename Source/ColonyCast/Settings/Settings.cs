@@ -179,7 +179,7 @@ namespace ColonyCast
             Widgets.Label(new Rect(rect.x, y, labelW, 24f), "ColonyCast is open source:");
             if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 180f, 26f), "GitHub repository"))
             {
-                Application.OpenURL("https://github.com/Better-Scenes/RimConnect-mod");
+                Application.OpenURL("https://github.com/MrSlavaW/ColonyCast");
             }
         }
     }
