@@ -102,6 +102,7 @@ namespace ColonyCast
                             buyerKey = isPoll ? null : command.buyerKey,
                             amount = command.amount,
                             refundSilver = isPoll ? 0 : action.CostSilverStore * command.amount,
+                            limitUnits = isPoll ? 0 : (ColonyCastSettings.purchaseLimitMode == "drop" ? 1 : command.amount),
                             receivedTicks = DateTime.UtcNow.Ticks
                         };
                         PendingDropsComponent.SyncAddDrop(drop);

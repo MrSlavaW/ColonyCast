@@ -324,13 +324,13 @@ namespace ColonyCast
             return ok;
         }
 
-        public static bool RefundSilver(string buyerKey, int amount)
+        public static bool RefundSilver(string buyerKey, int amount, int itemCount = 0)
         {
             return Run(async () =>
             {
                 using (var request = AuthedRequest(HttpMethod.Post, "mod/refund"))
                 {
-                    request.Content = JsonBody(new RefundRequest { buyerKey = buyerKey, amount = amount });
+                    request.Content = JsonBody(new RefundRequest { buyerKey = buyerKey, amount = amount, itemCount = itemCount });
                     return await SendAsync(request).ConfigureAwait(false);
                 }
             });
@@ -424,6 +424,7 @@ namespace ColonyCast
             {
                 ColonyCastSettings.silverAwardPoints = config.silverAwardPoints;
                 ColonyCastSettings.purchaseLimit = config.purchaseLimit;
+                if (!string.IsNullOrEmpty(config.purchaseLimitMode)) ColonyCastSettings.purchaseLimitMode = config.purchaseLimitMode;
             }
             else
             {
@@ -437,7 +438,7 @@ namespace ColonyCast
             {
                 using (var request = AuthedRequest(HttpMethod.Post, "loyalty/config"))
                 {
-                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints, purchaseLimit = ColonyCastSettings.purchaseLimit });
+                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints, purchaseLimit = ColonyCastSettings.purchaseLimit, purchaseLimitMode = ColonyCastSettings.purchaseLimitMode });
                     return await SendAsync(request).ConfigureAwait(false);
                 }
             });

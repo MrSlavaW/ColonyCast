@@ -417,7 +417,7 @@ app.MapGet("/loyalty/config", (HttpRequest req) =>
 {
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
     var ch0 = store.Channel(chId);
-    return Results.Ok(new ConfigBody { silverAwardPoints = ch0.SilverAwardPoints, purchaseLimit = ch0.PurchaseLimit });
+    return Results.Ok(new ConfigBody { silverAwardPoints = ch0.SilverAwardPoints, purchaseLimit = ch0.PurchaseLimit, purchaseLimitMode = ch0.PurchaseLimitMode });
 });
 
 app.MapPost("/loyalty/config", async (HttpRequest req) =>
@@ -429,6 +429,7 @@ app.MapPost("/loyalty/config", async (HttpRequest req) =>
         var ch1 = store.Channel(chId);
         ch1.SilverAwardPoints = body.silverAwardPoints;
         ch1.PurchaseLimit = body.purchaseLimit;
+        ch1.PurchaseLimitMode = body.purchaseLimitMode ?? ch1.PurchaseLimitMode;
     }
     return Results.Ok(new { success = true });
 });
@@ -468,6 +469,7 @@ app.MapPost("/mod/refund", async (HttpRequest req) =>
     int amount = Math.Min(body.amount, 10_000_000);
     var ch = store.Channel(chId);
     ch.Grant(identity, amount, ModTokenColonyId(req));
+    if (body.itemCount > 0) ch.DecrementStreamPurchases(identity, Math.Min(body.itemCount, 1_000_000));
     return Results.Ok(new { balance = ch.AccrueAndBalance(identity, ModTokenColonyId(req)) });
 });
 
@@ -1153,7 +1155,7 @@ public readonly record struct ExtUser(string ChannelId, string OpaqueId, string 
 public sealed class AuthModRequest { public string? secret { get; set; } public string? colonyId { get; set; } }
 public sealed class AuthModResponse { public string? token { get; set; } }
 public sealed class PostWorldBody { public string? world { get; set; } }
-public sealed class ConfigBody { public int silverAwardPoints { get; set; } public int purchaseLimit { get; set; } }
+public sealed class ConfigBody { public int silverAwardPoints { get; set; } public int purchaseLimit { get; set; } public string? purchaseLimitMode { get; set; } }
 
 public sealed class ValidCommandDto
 {
@@ -1202,6 +1204,7 @@ public sealed class RefundRequest
 {
     public string? buyerKey { get; set; }
     public int amount { get; set; }
+    public int itemCount { get; set; } // limit units to give back (0 = none)
 }
 
 public sealed class PollOptionRequest
@@ -1734,6 +1737,7 @@ public sealed class ServerStore
         AddColumnIfMissing("channels", "active_colony_id", "TEXT");
         AddColumnIfMissing("channels", "stream_started_at", "TEXT");
         AddColumnIfMissing("channels", "purchase_limit", "INTEGER NOT NULL DEFAULT 0");
+        AddColumnIfMissing("channels", "purchase_limit_mode", "TEXT NOT NULL DEFAULT 'items'");
 
         // Colonists: migrate pre-colony-scoped table (PK without colony_id) in place.
         {
@@ -1834,11 +1838,18 @@ public sealed class ChannelState
     private string? _worldName;
     private int _silverAwardPoints = 50; // default for new channels (existing rows keep their stored value)
 
-    private int _purchaseLimit; // items per viewer per stream; 0 = unlimited
+    private int _purchaseLimit; // units per viewer per stream; 0 = unlimited
     public int PurchaseLimit
     {
         get => _purchaseLimit;
         set { _purchaseLimit = Math.Max(0, value); if (!_loading) PersistChannelRow(); }
+    }
+
+    private string _purchaseLimitMode = "items"; // items | drop (per purchase transaction)
+    public string PurchaseLimitMode
+    {
+        get => _purchaseLimitMode;
+        set { _purchaseLimitMode = value == "drop" ? "drop" : "items"; if (!_loading) PersistChannelRow(); }
     }
 
     // Categories that are poll-only by default (hidden from the store).
@@ -1912,8 +1923,8 @@ public sealed class ChannelState
             using var conn = OpenDb(_dbPath);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit)
-                VALUES ($cid, $secret, $silver, $world, $public, $activeColony, $streamStarted, $purchaseLimit)
+                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit, purchase_limit_mode)
+                VALUES ($cid, $secret, $silver, $world, $public, $activeColony, $streamStarted, $purchaseLimit, $purchaseLimitMode)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     pairing_secret = excluded.pairing_secret,
                     silver_award_points = excluded.silver_award_points,
@@ -1921,7 +1932,8 @@ public sealed class ChannelState
                     public_roster = excluded.public_roster,
                     active_colony_id = excluded.active_colony_id,
                     stream_started_at = excluded.stream_started_at,
-                    purchase_limit = excluded.purchase_limit
+                    purchase_limit = excluded.purchase_limit,
+                    purchase_limit_mode = excluded.purchase_limit_mode
                 """;
             cmd.Parameters.AddWithValue("$cid", ChannelId);
             cmd.Parameters.AddWithValue("$secret", (object?)PairingSecret ?? DBNull.Value);
@@ -1931,6 +1943,7 @@ public sealed class ChannelState
             cmd.Parameters.AddWithValue("$activeColony", (object?)_activeColonyId ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$streamStarted", (object?)_streamStartedAt ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$purchaseLimit", _purchaseLimit);
+            cmd.Parameters.AddWithValue("$purchaseLimitMode", _purchaseLimitMode);
             cmd.ExecuteNonQuery();
         }
     }
@@ -1942,7 +1955,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit FROM channels WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit, purchase_limit_mode FROM channels WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -1954,6 +1967,7 @@ public sealed class ChannelState
                 ch._activeColonyId = r.IsDBNull(4) ? null : r.GetString(4);
                 ch._streamStartedAt = r.IsDBNull(5) ? null : r.GetString(5);
                 ch._purchaseLimit = r.IsDBNull(6) ? 0 : r.GetInt32(6);
+                ch._purchaseLimitMode = r.IsDBNull(7) ? "items" : r.GetString(7);
             }
         }
 
@@ -2422,7 +2436,7 @@ public sealed class ChannelState
         }
     }
 
-    // Loyalty silver: lazily award SilverAwardPoints per 5 minutes of elapsed
+    // Loyalty silver: lazily award SilverAwardPoints per 10 minutes of elapsed (0 = accrual off)
     // time since the viewer's last accrual, whenever they interact.
     public long AccrueAndBalance(string userId, string? colonyId = null)
     {
@@ -2437,12 +2451,12 @@ public sealed class ChannelState
                 PersistBalance(userId, colony);
                 return _balances.GetValueOrDefault(key);
             }
-            long wholePeriods = (long)((now - last).TotalMinutes / 5);
+            long wholePeriods = (long)((now - last).TotalMinutes / 10);
             if (wholePeriods > 0 && SilverAwardPoints > 0)
             {
                 long award = wholePeriods * SilverAwardPoints;
                 _balances[key] = _balances.GetValueOrDefault(key) + award;
-                _lastAccrualUtc[key] = last.AddMinutes(wholePeriods * 5);
+                _lastAccrualUtc[key] = last.AddMinutes(wholePeriods * 10);
                 PersistBalance(userId, colony);
             }
             return _balances.GetValueOrDefault(key);
@@ -2630,6 +2644,20 @@ public sealed class ChannelState
         cmd.ExecuteNonQuery();
     }
 
+    // Refund path: give the purchase units back to this stream's counter.
+    public void DecrementStreamPurchases(string opaqueId, int units)
+    {
+        if (units <= 0) return;
+        using var conn = OpenDb(_dbPath);
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE stream_purchases SET count = MAX(0, count - $n) WHERE channel_id = $cid AND identity = $id AND stream_started_at = $stream";
+        cmd.Parameters.AddWithValue("$cid", ChannelId);
+        cmd.Parameters.AddWithValue("$id", opaqueId);
+        cmd.Parameters.AddWithValue("$stream", CurrentStreamKey());
+        cmd.Parameters.AddWithValue("$n", units);
+        cmd.ExecuteNonQuery();
+    }
+
     public void ResetStreamPurchases()
     {
         using var conn = OpenDb(_dbPath);
@@ -2660,11 +2688,12 @@ public sealed class ChannelState
             if (cost < 0 || balance < cost)
                 return BuyResult.Fail("insufficient_silver", $"Need {cost} silver, balance is {balance}.");
 
+            int limitUnits = PurchaseLimitMode == "drop" ? 1 : amount;
             if (PurchaseLimit > 0)
             {
                 int used = StreamPurchaseCount(userId);
-                if (used + amount > PurchaseLimit)
-                    return BuyResult.Fail("purchase_limit", $"Stream purchase limit reached: {used}/{PurchaseLimit} items bought this stream. It resets next stream.");
+                if (used + limitUnits > PurchaseLimit)
+                    return BuyResult.Fail("purchase_limit", $"Stream purchase limit reached: {used}/{PurchaseLimit} bought this stream. It resets next stream.");
             }
 
             var now = DateTime.UtcNow;
@@ -2683,7 +2712,7 @@ public sealed class ChannelState
             long newBalance = balance - cost;
             _balances[ColonyKey(colony, userId)] = newBalance;
             PersistBalance(userId, colony);
-            AddStreamPurchases(userId, amount);
+            AddStreamPurchases(userId, limitUnits);
             _lastGlobalBuyUtc[actionHash] = now;
             _lastLocalBuyUtc[localKey] = now;
             Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId, colonyId = colony, buyerKey = "o:" + userId }); // persisted enqueue; mod binds colonists to this identity

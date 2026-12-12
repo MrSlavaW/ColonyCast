@@ -85,7 +85,7 @@ namespace ColonyCast
             bool canRefund = drop.source == "store" && drop.refundSilver > 0 && !string.IsNullOrEmpty(drop.buyerKey);
             if (canRefund && IconButton(new Rect(x, rect.y + 12f, bw, bw), TexRefund, $"Refund {drop.refundSilver} silver to {who}"))
             {
-                bool ok = ColonyCastAPI.RefundSilver(drop.buyerKey, drop.refundSilver);
+                bool ok = ColonyCastAPI.RefundSilver(drop.buyerKey, drop.refundSilver, drop.limitUnits);
                 if (ok)
                 {
                     PendingDropsComponent.SyncRemoveDrop(drop.id);

@@ -15,6 +15,7 @@ namespace ColonyCast
     {
         public string buyerKey { get; set; }
         public int amount { get; set; }
+        public int itemCount { get; set; }
     }
 
     public class CommandList

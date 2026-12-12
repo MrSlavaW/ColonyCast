@@ -21,6 +21,7 @@ namespace ColonyCast
         public string buyerKey; // stable identity for refunds ("o:<opaque>"), null for poll wins
         public int amount;
         public int refundSilver; // snapshot of price paid (store buys only)
+        public int limitUnits; // purchase-limit units this entry consumed (refund gives them back)
         public long receivedTicks; // DateTime.UtcNow.Ticks
 
         public void ExposeData()
@@ -34,6 +35,7 @@ namespace ColonyCast
             Scribe_Values.Look(ref buyerKey, "buyerKey");
             Scribe_Values.Look(ref amount, "amount", 1);
             Scribe_Values.Look(ref refundSilver, "refundSilver", 0);
+            Scribe_Values.Look(ref limitUnits, "limitUnits", 0);
             Scribe_Values.Look(ref receivedTicks, "receivedTicks", 0);
         }
     }
