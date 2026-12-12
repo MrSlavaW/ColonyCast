@@ -1274,17 +1274,6 @@ window.ColonyCastUI = (function () {
       // Panel layout: card block above the list. Overlay CSS fixes the wrap left of the window.
       opts.containerEl.insertBefore(wrap, opts.containerEl.firstChild);
 
-      // Overlay: place the wrap flush against the actual window edge (measured
-      // rects, so it also aligns in the scaled test harness).
-      requestAnimationFrame(function () {
-        try {
-          var win = opts.containerEl.closest ? opts.containerEl.closest('.window') : null;
-          if (!win) return;
-          var wr = win.getBoundingClientRect();
-          var vw = document.documentElement.clientWidth || window.innerWidth;
-          wrap.style.right = Math.max(0, vw - wr.left) + 'px';
-        } catch (e) {}
-      });
 
       // Strip stays a compact block at the card top (CSS align-self:flex-start).
     }
