@@ -54,6 +54,12 @@ namespace ColonyCast
             EventNotification("Twitch Drop", description, twitchEventLetterDef, location);
         }
 
+        // Pooled reward arrived (not placed yet, so no jump location).
+        public static void PendingDropNotification(string description)
+        {
+            EventNotification("Twitch Drop", description, twitchEventLetterDef, null);
+        }
+
         public static void NormalEventNotification(string description, string boughtBy)
         {
             EventNotification("Twitch Event", ParseNotificationMessage(description, boughtBy), twitchEventLetterDef, null);

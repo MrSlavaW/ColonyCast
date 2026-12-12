@@ -105,7 +105,11 @@ namespace ColonyCast
                             receivedTicks = DateTime.UtcNow.Ticks
                         };
                         PendingDropsComponent.SyncAddDrop(drop);
-                        Messages.Message($"ColonyCast: reward awaiting placement — {action.Name} x{command.amount} from {command.boughtBy}. Open Drops (PageDown).", MessageTypeDefOf.TaskCompletion, false);
+                        string who = isPoll
+                            ? "Your Twitch viewers"
+                            : $"<color=#9147ff>{command.boughtBy}</color>";
+                        AlertManager.PendingDropNotification(
+                            $"{who} gifted you {action.Name} x{command.amount}. It awaits placement — open Drops (PageDown).");
                     }
                     else
                     {
