@@ -935,6 +935,17 @@ public sealed class TwitchIdentityResolver
 
     public bool Configured => _clientId != null && _clientSecret != null;
 
+    // Prefer Helix display_name (preserves capitalization, e.g. MrSlavaV) over
+    // the canonical lowercase login; fall back to login when unsafe/absent.
+    private static string? PickDisplayName(JsonElement u)
+    {
+        string? login = u.TryGetProperty("login", out var lg) ? lg.GetString() : null;
+        string? disp = u.TryGetProperty("display_name", out var d) ? d.GetString() : null;
+        if (!string.IsNullOrEmpty(disp) && disp.Length <= 25 && disp.All(c => char.IsLetterOrDigit(c) || c == '_'))
+            return disp;
+        return login;
+    }
+
     // True when a binding only has the numeric id and still needs a login.
     public static bool NeedsResolve(string? userId, string? displayName)
     {
@@ -1034,7 +1045,7 @@ public sealed class TwitchIdentityResolver
             foreach (var u in data.EnumerateArray())
             {
                 string? id = u.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
-                string? lg = u.TryGetProperty("login", out var lgEl) ? lgEl.GetString() : null;
+                string? lg = PickDisplayName(u);
                 if (!string.IsNullOrEmpty(id) && !string.IsNullOrEmpty(lg))
                 {
                     lock (_lock) _cache[id!] = lg!;
@@ -1092,7 +1103,8 @@ public sealed class TwitchIdentityResolver
         {
             foreach (var u in data.EnumerateArray())
             {
-                if (u.TryGetProperty("login", out var login) && login.GetString() is { Length: > 0 } l) return l;
+                string? name = PickDisplayName(u);
+                if (!string.IsNullOrEmpty(name)) return name;
             }
         }
         return null;
@@ -2768,12 +2780,13 @@ public sealed class ChannelState
                     using var ins = c2.CreateCommand();
                     ins.CommandText = """
                         INSERT INTO viewer_presence (channel_id, identity_key, user_id, opaque_id, display_name, last_open_utc, stream_started_at)
-                        SELECT channel_id, $newKey, $uid, opaque_id, display_name, last_open_utc, stream_started_at
+                        SELECT channel_id, $newKey, $uid, opaque_id, $disp, last_open_utc, stream_started_at
                         FROM viewer_presence WHERE channel_id = $cid AND identity_key = $oldKey
                         ON CONFLICT(channel_id, identity_key) DO UPDATE SET
                             last_open_utc = MAX(viewer_presence.last_open_utc, excluded.last_open_utc),
-                            display_name = COALESCE(viewer_presence.display_name, excluded.display_name)
+                            display_name = excluded.display_name
                         """;
+                    ins.Parameters.AddWithValue("$disp", (object?)resolved.login ?? DBNull.Value);
                     ins.Parameters.AddWithValue("$newKey", newKey);
                     ins.Parameters.AddWithValue("$uid", resolved.userId);
                     ins.Parameters.AddWithValue("$cid", channelId);
