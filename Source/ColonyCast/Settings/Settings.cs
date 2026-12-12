@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using ColonyCast.API;
 using ColonyCast.Settings;
 using RimWorld;
@@ -33,6 +34,10 @@ namespace ColonyCast
         public static int purchaseLimit = 0;
         public static string purchaseLimitMode = "items";
 
+        // Local-first catalogue prices/cooldowns: persisted in user config and
+        // pushed to the server on startup.
+        public static List<CommandOption> storedOptions;
+
         public override void ExposeData()
         {
             base.ExposeData();
@@ -42,6 +47,8 @@ namespace ColonyCast
             Scribe_Values.Look(ref silverAwardPoints, "silverAwardPoints");
             Scribe_Values.Look(ref purchaseLimit, "purchaseLimit", 0);
             Scribe_Values.Look(ref purchaseLimitMode, "purchaseLimitMode", "items");
+            Scribe_Collections.Look(ref storedOptions, "commandOptions", LookMode.Deep);
+            if (storedOptions == null) storedOptions = new List<CommandOption>();
 
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -177,8 +178,27 @@ namespace ColonyCast
                 var options = GetValidCommands();
                 ColonyCastSettings.initialiseSuccessful = true;
 
+                // Local-first prices: user config wins over server values, merged
+                // onto the current catalogue and pushed back to the server.
+                // First run (no local copy): adopt the server's current values.
+                List<CommandOption> merged = options;
+                if (ColonyCastSettings.storedOptions != null && ColonyCastSettings.storedOptions.Count > 0)
+                {
+                    var byHash = new Dictionary<string, CommandOption>();
+                    foreach (var s in ColonyCastSettings.storedOptions)
+                    {
+                        if (!string.IsNullOrEmpty(s.actionHash) && !byHash.ContainsKey(s.actionHash))
+                            byHash[s.actionHash] = s;
+                    }
+                    merged = options.Select(o =>
+                        byHash.TryGetValue(o.actionHash, out var local) ? (CommandOption)local.Clone() : o).ToList();
+                    PostUpdatedCommandOptions(new CommandOptionList { commandOptions = merged });
+                    Log.Message("ColonyCast: pushed locally stored prices/cooldowns to server.");
+                }
+                ColonyCastSettings.storedOptions = merged.Select(o => (CommandOption)o.Clone()).ToList();
+
                 CommandOptionList commandOptionList = new CommandOptionList();
-                commandOptionList.commandOptions = options;
+                commandOptionList.commandOptions = merged;
                 CommandOptionListController.commandOptionList = commandOptionList;
                 Log.Message($"Provided a total of {commandOptionList.commandOptions.Count} valid commands to the server");
             }
@@ -199,6 +219,23 @@ namespace ColonyCast
                 }
             });
             Log.Message(ok ? "Updated command options to server" : "Failed to update command options to server");
+            if (!ok) return;
+
+            // Persist locally (user config) as the source of truth for next startup.
+            if (ColonyCastSettings.storedOptions == null)
+                ColonyCastSettings.storedOptions = new List<CommandOption>();
+            var byHash = new Dictionary<string, CommandOption>();
+            foreach (var s in ColonyCastSettings.storedOptions)
+            {
+                if (!string.IsNullOrEmpty(s.actionHash) && !byHash.ContainsKey(s.actionHash))
+                    byHash[s.actionHash] = s;
+            }
+            foreach (var o in updatedCommandOptionList.commandOptions)
+            {
+                if (string.IsNullOrEmpty(o.actionHash)) continue;
+                byHash[o.actionHash] = (CommandOption)o.Clone();
+            }
+            ColonyCastSettings.storedOptions = byHash.Values.ToList();
         }
 
         public static List<CommandOption> GetValidCommands()
