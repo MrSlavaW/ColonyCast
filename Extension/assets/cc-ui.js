@@ -1030,6 +1030,7 @@ window.ColonyCastUI = (function () {
     var archivedOpen = false;
     var sessionActive = true;
     var selectedThingId = null;
+    var cardTab = 'bio';
     var lastData = null;
     var profileCache = {};
     var profileFailed = {};
@@ -1046,6 +1047,7 @@ window.ColonyCastUI = (function () {
     function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
 
     function selectColonist(thingId) {
+      if (thingId !== selectedThingId) cardTab = 'bio';
       selectedThingId = thingId;
       if (thingId && !profileCache[thingId] && !profileFailed[thingId]) fetchProfile(thingId);
       if (lastData) render(lastData);
@@ -1081,6 +1083,18 @@ window.ColonyCastUI = (function () {
       return palette[h % palette.length];
     }
 
+    function flameSvg(major) {
+      var size = major ? 15 : 11;
+      var color = major ? '#ffb340' : '#e08a3c';
+      return '<svg class="cc-flame" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" aria-hidden="true"><path fill="' + color + '" d="M12 2c.8 3.2-1.4 4.6-2.6 6.2C8.1 9.9 7.3 11.1 7.3 13a4.7 4.7 0 0 0 9.4 0c0-1.7-.7-2.7-1.5-3.9-.3 1.1-.9 2-1.9 2.6.3-3.4-.2-6.2-1.3-9.7z"/></svg>';
+    }
+
+    var TAB_ICONS = {
+      bio: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="3.6" fill="currentColor"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4z" fill="currentColor"/></svg>',
+      skills: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 2.5l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.8l-6.1 3.3 1.4-6.8L2.2 9.6l6.9-.8z"/></svg>',
+      health: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>'
+    };
+
     function appendDetailCard(data) {
       if (!selectedThingId) return;
       var pool = (data.mine || []).concat(data.publicRoster ? (data.all || []) : []);
@@ -1093,14 +1107,9 @@ window.ColonyCastUI = (function () {
 
       var card = document.createElement('div');
       card.className = 'cc-pawn-card';
-
-      var closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'cc-pawn-close';
-      closeBtn.textContent = '✕';
-      closeBtn.title = 'Close';
-      closeBtn.addEventListener('click', function () { selectColonist(null); });
-      card.appendChild(closeBtn);
+      var main = document.createElement('div');
+      main.className = 'cc-pawn-main';
+      card.appendChild(main);
 
       var head = document.createElement('div');
       head.className = 'cc-pawn-head';
@@ -1120,50 +1129,62 @@ window.ColonyCastUI = (function () {
         (c.displayName ? ' · bound to ' + c.displayName : (c.userId || c.opaqueId ? ' · bound' : ' · not bound'));
       headText.appendChild(sub);
       head.appendChild(headText);
-      card.appendChild(head);
+      main.appendChild(head);
 
       if (!profile && !profileFailed[selectedThingId]) {
         var loading = document.createElement('div');
         loading.className = 'muted';
         loading.textContent = 'Loading profile…';
-        card.appendChild(loading);
+        main.appendChild(loading);
       } else if (!profile) {
         var none = document.createElement('div');
         none.className = 'muted';
         none.textContent = 'Profile unavailable (not synced yet).';
-        card.appendChild(none);
-      } else {
-        card.appendChild(pawnSection('Bio', [
+        main.appendChild(none);
+      } else if (cardTab === 'bio') {
+        main.appendChild(pawnSection('Bio', [
           ['Gender', profile.gender || '—'],
           ['Age', (profile.ageYears != null ? profile.ageYears + ' years' : '—')],
-          ['Backstory', [profile.backstoryChild, profile.backstoryAdulthood].filter(Boolean).join(' / ') || '—'],
+          ['Childhood', profile.backstoryChild || '—'],
+          ['Adulthood', profile.backstoryAdulthood || '—'],
           ['Incapable of', (profile.incapableOf && profile.incapableOf.length) ? profile.incapableOf.join(', ') : 'Nothing']
         ]));
         if (profile.traits && profile.traits.length) {
           var traitsSec = pawnSection('Traits', []);
-          var chips = document.createElement('div');
-          chips.className = 'cc-pawn-chips';
           profile.traits.forEach(function (t) {
-            var chip = document.createElement('span');
-            chip.className = 'cc-pawn-chip';
             var label = typeof t === 'string' ? t : (t.label || '');
-            chip.textContent = label;
             var desc = typeof t === 'string' ? null : t.description;
-            chip.title = desc && desc !== label ? (label + ' — ' + desc) : label;
-            chips.appendChild(chip);
+            var item = document.createElement('div');
+            item.className = 'cc-trait';
+            var lab = document.createElement('div');
+            lab.className = 'cc-trait-label';
+            lab.textContent = label;
+            item.appendChild(lab);
+            if (desc && desc !== label) {
+              var d = document.createElement('div');
+              d.className = 'cc-trait-desc';
+              d.textContent = desc;
+              item.appendChild(d);
+            }
+            traitsSec.appendChild(item);
           });
-          traitsSec.appendChild(chips);
-          card.appendChild(traitsSec);
+          main.appendChild(traitsSec);
         }
+      } else if (cardTab === 'skills') {
         if (profile.skills && profile.skills.length) {
           var skillsSec = pawnSection('Skills', []);
-          var table = document.createElement('div');
           profile.skills.forEach(function (s) {
             var row = document.createElement('div');
             row.className = 'cc-skill-row';
             var lab = document.createElement('span');
             lab.className = 'cc-skill-label';
             lab.textContent = displayName(s.label || s.defName || '');
+            if (s.passion === 'major' || s.passion === 'minor') {
+              var flame = document.createElement('span');
+              flame.innerHTML = flameSvg(s.passion === 'major');
+              flame.title = s.passion === 'major' ? 'Burning passion' : 'Passion';
+              lab.appendChild(flame);
+            }
             row.appendChild(lab);
             var bar = document.createElement('div');
             bar.className = 'cc-skill-bar';
@@ -1179,20 +1200,42 @@ window.ColonyCastUI = (function () {
             row.appendChild(lvl);
             skillsSec.appendChild(row);
           });
-          skillsSec.appendChild(table);
-          card.appendChild(skillsSec);
+          main.appendChild(skillsSec);
         }
-        if (profile.health) {
-          var conds = (profile.health.conditions || []).map(function (x) {
-            return x.severityPct > 0 ? x.label + ' (' + x.severityPct + '%)' : x.label;
-          });
-          card.appendChild(pawnSection('Health', [
-            ['Pain', (profile.health.painPct || 0) + '%'],
-            ['Consciousness', (profile.health.consciousnessPct != null ? profile.health.consciousnessPct + '%' : '—')],
-            ['Conditions', conds.length ? conds.join(', ') : 'None']
-          ]));
-        }
+      } else if (cardTab === 'health' && profile.health) {
+        var conds = (profile.health.conditions || []).map(function (x) {
+          return x.severityPct > 0 ? x.label + ' (' + x.severityPct + '%)' : x.label;
+        });
+        main.appendChild(pawnSection('Health', [
+          ['Pain', (profile.health.painPct || 0) + '%'],
+          ['Consciousness', (profile.health.consciousnessPct != null ? profile.health.consciousnessPct + '%' : '—')],
+          ['Conditions', conds.length ? conds.join(', ') : 'None']
+        ]));
       }
+
+      // Side strip: section switch buttons + close at the bottom.
+      var strip = document.createElement('div');
+      strip.className = 'cc-pawn-tabs';
+      [['bio', 'Bio'], ['skills', 'Skills'], ['health', 'Health']].forEach(function (tab) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'cc-pawn-tab' + (cardTab === tab[0] ? ' active' : '');
+        b.innerHTML = TAB_ICONS[tab[0]];
+        b.title = tab[1];
+        b.addEventListener('click', function () {
+          cardTab = tab[0];
+          if (lastData) render(lastData);
+        });
+        strip.appendChild(b);
+      });
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'cc-pawn-tab cc-pawn-tab-close';
+      closeBtn.textContent = '✕';
+      closeBtn.title = 'Close';
+      closeBtn.addEventListener('click', function () { selectColonist(null); });
+      strip.appendChild(closeBtn);
+      card.appendChild(strip);
 
       // Panel layout: card on top of the list. Overlay CSS repositions it fixed.
       opts.containerEl.insertBefore(card, opts.containerEl.firstChild);
