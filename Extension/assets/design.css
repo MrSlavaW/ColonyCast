@@ -234,6 +234,8 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
   color: var(--cc-muted); margin: 14px 0 8px;
 }
 .cc-sect-head:first-child { margin-top: 2px; }
+/* Pawn card inserted first must not push the first section head down. */
+.cc-pawn-card ~ .cc-sect-head { margin-top: 2px; }
 .cc-colonist-row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
   padding: 7px 10px; margin-bottom: 5px;
