@@ -1326,7 +1326,10 @@ window.ColonyCastUI = (function () {
       requestAnimationFrame(function () {
         try {
           if (cardTab === 'main' && card.offsetHeight > 0) mainCardHeight = card.offsetHeight;
-          else if (cardTab === 'health' && mainCardHeight > 0) card.style.height = mainCardHeight + 'px';
+          else if (cardTab === 'health' && mainCardHeight > 0) {
+            card.style.height = mainCardHeight + 'px';
+            card.scrollTop = 0; // keep header pinned after the resize reflow
+          }
         } catch (e) {}
       });
 

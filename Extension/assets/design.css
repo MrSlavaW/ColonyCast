@@ -251,7 +251,11 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-pawn-card {
   position: relative; flex: 1; min-width: 0; background: var(--cc-panel-2); border: 1px solid var(--cc-accent);
   border-radius: var(--cc-radius); padding: 12px; box-sizing: border-box;
+  overflow-y: auto; overflow-anchor: none; /* header must never scroll-shift on resize */
+  scrollbar-width: thin; scrollbar-color: #3a4a63 transparent;
 }
+.cc-pawn-card::-webkit-scrollbar { width: 8px; }
+.cc-pawn-card::-webkit-scrollbar-thumb { background: #3a4a63; border-radius: 4px; }
 .cc-pawn-main { min-width: 0; }
 .cc-pawn-strip {
   flex: none; display: flex; flex-direction: column; gap: 6px; align-self: flex-start;
