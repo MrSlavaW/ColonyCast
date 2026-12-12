@@ -1030,7 +1030,7 @@ window.ColonyCastUI = (function () {
     var archivedOpen = false;
     var sessionActive = true;
     var selectedThingId = null;
-    var cardTab = 'bio';
+    var cardTab = 'main';
     var lastData = null;
     var profileCache = {};
     var profileFailed = {};
@@ -1047,7 +1047,7 @@ window.ColonyCastUI = (function () {
     function statusText(s) { return s === 'alive' ? 'Alive' : s === 'dead' ? 'Dead' : 'Archived'; }
 
     function selectColonist(thingId) {
-      if (thingId !== selectedThingId) cardTab = 'bio';
+      if (thingId !== selectedThingId) cardTab = 'main';
       selectedThingId = thingId;
       if (thingId && !profileCache[thingId] && !profileFailed[thingId]) fetchProfile(thingId);
       if (lastData) render(lastData);
@@ -1095,6 +1095,17 @@ window.ColonyCastUI = (function () {
       health: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>'
     };
 
+    function flameSvg(major) {
+      var size = major ? 15 : 11;
+      var color = major ? '#ffb340' : '#e08a3c';
+      return '<svg class="cc-flame" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" aria-hidden="true"><path fill="' + color + '" d="M12 2c.8 3.2-1.4 4.6-2.6 6.2C8.1 9.9 7.3 11.1 7.3 13a4.7 4.7 0 0 0 9.4 0c0-1.7-.7-2.7-1.5-3.9-.3 1.1-.9 2-1.9 2.6.3-3.4-.2-6.2-1.3-9.7z"/></svg>';
+    }
+
+    var TAB_ICONS = {
+      main: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="8" r="3.6" fill="currentColor"/><path d="M4.5 20c1.2-3.6 4-5.4 7.5-5.4s6.3 1.8 7.5 5.4z" fill="currentColor"/></svg>',
+      health: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></svg>'
+    };
+
     function appendDetailCard(data) {
       if (!selectedThingId) return;
       var pool = (data.mine || []).concat(data.publicRoster ? (data.all || []) : []);
@@ -1105,11 +1116,15 @@ window.ColonyCastUI = (function () {
       var profile = profileCache[selectedThingId];
       if (!profile && !profileFailed[selectedThingId]) fetchProfile(selectedThingId);
 
+      var wrap = document.createElement('div');
+      wrap.className = 'cc-pawn-wrap';
+
       var card = document.createElement('div');
       card.className = 'cc-pawn-card';
       var main = document.createElement('div');
       main.className = 'cc-pawn-main';
       card.appendChild(main);
+      wrap.appendChild(card);
 
       var head = document.createElement('div');
       head.className = 'cc-pawn-head';
@@ -1141,7 +1156,23 @@ window.ColonyCastUI = (function () {
         none.className = 'muted';
         none.textContent = 'Profile unavailable (not synced yet).';
         main.appendChild(none);
-      } else if (cardTab === 'bio') {
+      } else if (cardTab === 'health') {
+        if (profile.health) {
+          var conds = (profile.health.conditions || []).map(function (x) {
+            return x.severityPct > 0 ? x.label + ' (' + x.severityPct + '%)' : x.label;
+          });
+          main.appendChild(pawnSection('Health', [
+            ['Pain', (profile.health.painPct || 0) + '%'],
+            ['Consciousness', (profile.health.consciousnessPct != null ? profile.health.consciousnessPct + '%' : '—')],
+            ['Conditions', conds.length ? conds.join(', ') : 'None']
+          ]));
+        } else {
+          var noHealth = document.createElement('div');
+          noHealth.className = 'muted';
+          noHealth.textContent = 'No health data.';
+          main.appendChild(noHealth);
+        }
+      } else {
         main.appendChild(pawnSection('Bio', [
           ['Gender', profile.gender || '—'],
           ['Age', (profile.ageYears != null ? profile.ageYears + ' years' : '—')],
@@ -1170,7 +1201,6 @@ window.ColonyCastUI = (function () {
           });
           main.appendChild(traitsSec);
         }
-      } else if (cardTab === 'skills') {
         if (profile.skills && profile.skills.length) {
           var skillsSec = pawnSection('Skills', []);
           profile.skills.forEach(function (s) {
@@ -1202,21 +1232,12 @@ window.ColonyCastUI = (function () {
           });
           main.appendChild(skillsSec);
         }
-      } else if (cardTab === 'health' && profile.health) {
-        var conds = (profile.health.conditions || []).map(function (x) {
-          return x.severityPct > 0 ? x.label + ' (' + x.severityPct + '%)' : x.label;
-        });
-        main.appendChild(pawnSection('Health', [
-          ['Pain', (profile.health.painPct || 0) + '%'],
-          ['Consciousness', (profile.health.consciousnessPct != null ? profile.health.consciousnessPct + '%' : '—')],
-          ['Conditions', conds.length ? conds.join(', ') : 'None']
-        ]));
       }
 
-      // Side strip: section switch buttons + close at the bottom.
+      // Detached switch strip between card and window: main view / health sub-tab / close.
       var strip = document.createElement('div');
-      strip.className = 'cc-pawn-tabs';
-      [['bio', 'Bio'], ['skills', 'Skills'], ['health', 'Health']].forEach(function (tab) {
+      strip.className = 'cc-pawn-strip';
+      [['main', 'Character'], ['health', 'Health']].forEach(function (tab) {
         var b = document.createElement('button');
         b.type = 'button';
         b.className = 'cc-pawn-tab' + (cardTab === tab[0] ? ' active' : '');
@@ -1235,10 +1256,10 @@ window.ColonyCastUI = (function () {
       closeBtn.title = 'Close';
       closeBtn.addEventListener('click', function () { selectColonist(null); });
       strip.appendChild(closeBtn);
-      card.appendChild(strip);
+      wrap.appendChild(strip);
 
-      // Panel layout: card on top of the list. Overlay CSS repositions it fixed.
-      opts.containerEl.insertBefore(card, opts.containerEl.firstChild);
+      // Panel layout: card block above the list. Overlay CSS fixes the wrap left of the window.
+      opts.containerEl.insertBefore(wrap, opts.containerEl.firstChild);
     }
 
     function pawnSection(title, rows) {
