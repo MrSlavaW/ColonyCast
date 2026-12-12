@@ -29,7 +29,7 @@ namespace ColonyCast
 
         public static int silverAwardPoints = -1;
 
-        // Units a viewer may buy per stream session; 0 = unlimited.
+        // Units a viewer may buy per 10-minute window; 0 = unlimited.
         // Mode: "items" counts every unit, "drop" counts one per purchase.
         public static int purchaseLimit = 0;
         public static string purchaseLimitMode = "items";
@@ -59,9 +59,7 @@ namespace ColonyCast
             float labelW = 170f;
             float gap = 10f;
             float fieldX = rect.x + labelW + gap;
-            // Secret field shrinks on narrow pages so Show/Paste stay on-row.
-            float secretFieldW = Mathf.Clamp(rect.width - labelW - gap - 88f - 168f, 150f, 280f);
-            float urlW = Mathf.Clamp(rect.width - labelW - gap - 8f, 200f, 360f);
+            float urlW = Mathf.Clamp(rect.width - labelW - gap - 8f, 200f, 430f);
 
             float y = rect.y + 6f;
 
@@ -70,20 +68,20 @@ namespace ColonyCast
             Text.Font = GameFont.Small;
             y += 34f;
 
-            // Status + connect/reconnect
+            // Status + connect/reconnect on one row
             Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Status:");
-            Widgets.Label(new Rect(fieldX, y, 160f, 24f),
+            Widgets.Label(new Rect(fieldX, y, 130f, 24f),
                 initialiseSuccessful ? "<color=green>Connected!</color>" : "<color=red>Disconnected</color>");
-            if (Widgets.ButtonText(new Rect(fieldX + 170f, y - 2f, 130f, 26f),
+            if (Widgets.ButtonText(new Rect(fieldX + 140f, y - 2f, 130f, 26f),
                     initialiseSuccessful ? "Reconnect" : "Connect"))
             {
                 ServerInitialise.Init();
             }
             y += 34f;
 
-            // Secret + show/hide + paste
+            // Secret value + warning on the same row
             Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Secret:");
-            var secretRect = new Rect(fieldX, y, secretFieldW, 26f);
+            var secretRect = new Rect(fieldX, y, 260f, 26f);
             if (showSecret)
             {
                 secret = Widgets.TextField(secretRect, secret);
@@ -92,20 +90,20 @@ namespace ColonyCast
             {
                 Widgets.Label(secretRect, new string('*', secret.Length));
             }
-            float bx = fieldX + secretFieldW + gap;
-            if (Widgets.ButtonText(new Rect(bx, y - 2f, 80f, 26f), showSecret ? "Hide" : "Show"))
+            Widgets.Label(new Rect(fieldX + 270f, y, 340f, 24f),
+                "<color=red>Warning: Do not show your secret on stream!</color>");
+            y += 30f;
+
+            // Secret actions under the field
+            if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 80f, 26f), showSecret ? "Hide" : "Show"))
             {
                 showSecret = !showSecret;
             }
-            bx += 88f;
-            if (Widgets.ButtonText(new Rect(bx, y - 2f, 160f, 26f), "Paste from Clipboard"))
+            if (Widgets.ButtonText(new Rect(fieldX + 88f, y - 2f, 170f, 26f), "Paste from Clipboard"))
             {
                 secret = GUIUtility.systemCopyBuffer;
             }
-            y += 30f;
-            Widgets.Label(new Rect(fieldX, y, 420f, 20f),
-                "<color=red>Warning: Do not show your secret on stream!</color>");
-            y += 32f;
+            y += 36f;
 
             // Server URL
             Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Server URL:");
@@ -131,7 +129,7 @@ namespace ColonyCast
                     Find.WindowStack.TryRemove(window.GetType());
                     Find.WindowStack.Add(window);
                 }
-                if (Widgets.ButtonText(new Rect(fieldX + 160f, y - 2f, 110f, 26f), "Reset prices"))
+                if (Widgets.ButtonText(new Rect(fieldX + 160f, y - 2f, 130f, 26f), "Reset prices"))
                 {
                     var window = new ResetCommandOptionsModal();
                     Find.WindowStack.TryRemove(window.GetType());
@@ -145,7 +143,8 @@ namespace ColonyCast
             }
             y += 34f;
 
-            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Silver per 10 minutes:");
+            // Silver accrual: amount per 5 minutes (0 = off)
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Silver per 5 minutes:");
             if (silverBuffer == null) silverBuffer = silverAwardPoints.ToString();
             Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref silverAwardPoints, ref silverBuffer);
             if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
@@ -154,29 +153,31 @@ namespace ColonyCast
             }
             y += 34f;
 
-            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Purchase limit per stream:");
+            // Purchase limit per 10-minute window + mode toggle on its own row
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Purchase limit (10 min):");
             if (limitBuffer == null) limitBuffer = purchaseLimit.ToString();
             Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref purchaseLimit, ref limitBuffer);
             if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
             {
                 ColonyCastAPI.PostConfig();
             }
-            if (Widgets.ButtonText(new Rect(fieldX + 270f, y - 2f, 150f, 26f), "Reset limits"))
+            if (Widgets.ButtonText(new Rect(fieldX + 270f, y - 2f, 140f, 26f), "Reset limits"))
             {
                 ColonyCastAPI.ResetPurchaseLimits();
             }
-            if (Widgets.ButtonText(new Rect(fieldX + 430f, y - 2f, 190f, 26f),
+            y += 30f;
+            if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 190f, 26f),
                     purchaseLimitMode == "drop" ? "Mode: per drop" : "Mode: per item"))
             {
                 purchaseLimitMode = purchaseLimitMode == "drop" ? "items" : "drop";
                 ColonyCastAPI.PostConfig();
             }
-            y += 28f;
-            Widgets.Label(new Rect(fieldX, y, 640f, 20f), "Units per viewer per stream; 0 = unlimited. Resets on a new stream; refunds give units back.");
-            y += 26f;
+            Widgets.Label(new Rect(fieldX + 200f, y, 460f, 24f),
+                "0 = unlimited. Resets every 10 minutes; refunds give units back.");
+            y += 40f;
 
-            Widgets.Label(new Rect(rect.x, y, 300f, 24f), "ColonyCast is open source:");
-            if (Widgets.ButtonText(new Rect(rect.x + 310f, y - 2f, 180f, 26f), "GitHub repository"))
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "ColonyCast is open source:");
+            if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 180f, 26f), "GitHub repository"))
             {
                 Application.OpenURL("https://github.com/Better-Scenes/RimConnect-mod");
             }

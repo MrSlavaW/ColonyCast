@@ -343,7 +343,7 @@ window.ColonyCastUI = (function () {
       if (data.purchasesRemaining !== undefined) purchasesRemaining = data.purchasesRemaining;
       if (opts.limitEl) {
         if (purchaseLimit > 0 && purchasesRemaining != null) {
-          opts.limitEl.textContent = 'Purchases left this stream: ' + purchasesRemaining + ' / ' + purchaseLimit;
+          opts.limitEl.textContent = 'Purchases left (10 min): ' + purchasesRemaining + ' / ' + purchaseLimit;
           opts.limitEl.hidden = false;
         } else {
           opts.limitEl.textContent = '';

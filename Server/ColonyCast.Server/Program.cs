@@ -2436,7 +2436,7 @@ public sealed class ChannelState
         }
     }
 
-    // Loyalty silver: lazily award SilverAwardPoints per 10 minutes of elapsed (0 = accrual off)
+    // Loyalty silver: lazily award SilverAwardPoints per 5 minutes of elapsed (0 = accrual off)
     // time since the viewer's last accrual, whenever they interact.
     public long AccrueAndBalance(string userId, string? colonyId = null)
     {
@@ -2451,12 +2451,12 @@ public sealed class ChannelState
                 PersistBalance(userId, colony);
                 return _balances.GetValueOrDefault(key);
             }
-            long wholePeriods = (long)((now - last).TotalMinutes / 10);
+            long wholePeriods = (long)((now - last).TotalMinutes / 5);
             if (wholePeriods > 0 && SilverAwardPoints > 0)
             {
                 long award = wholePeriods * SilverAwardPoints;
                 _balances[key] = _balances.GetValueOrDefault(key) + award;
-                _lastAccrualUtc[key] = last.AddMinutes(wholePeriods * 10);
+                _lastAccrualUtc[key] = last.AddMinutes(wholePeriods * 5);
                 PersistBalance(userId, colony);
             }
             return _balances.GetValueOrDefault(key);
@@ -2612,9 +2612,9 @@ public sealed class ChannelState
         }
     }
 
-    // Per-stream purchase counting (items), keyed by the current stream's
-    // started_at so a new stream starts fresh; manual reset clears all rows.
-    private string CurrentStreamKey() => StreamStartedAt ?? "unknown";
+    // Purchase counting in fixed 10-minute windows: the limit resets every
+    // 10 minutes regardless of stream boundaries. Manual reset clears all rows.
+    private string CurrentStreamKey() => "w:" + (DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 600);
 
     public int StreamPurchaseCount(string opaqueId)
     {
@@ -2693,7 +2693,7 @@ public sealed class ChannelState
             {
                 int used = StreamPurchaseCount(userId);
                 if (used + limitUnits > PurchaseLimit)
-                    return BuyResult.Fail("purchase_limit", $"Stream purchase limit reached: {used}/{PurchaseLimit} bought this stream. It resets next stream.");
+                    return BuyResult.Fail("purchase_limit", $"Purchase limit reached: {used}/{PurchaseLimit} bought in the current 10 minutes. It resets every 10 minutes.");
             }
 
             var now = DateTime.UtcNow;
