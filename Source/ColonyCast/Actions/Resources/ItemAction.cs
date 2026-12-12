@@ -113,12 +113,6 @@ namespace ColonyCast
             DropPodManager.createDropAtThings(cell, things, defLabel, DropMessage(amount, boughtBy));
         }
 
-        public override float MarketValueOf(int amount, string boughtBy)
-        {
-            // Price a sample roll with boughtBy="Poll": race generation then
-            // skips BindSpawnedPawns, so pricing has no binding side effects.
-            return SumAndDestroy(GenerateThings(amount, "Poll"));
-        }
 
 
         public ValidCommand ToApiCall(int id)

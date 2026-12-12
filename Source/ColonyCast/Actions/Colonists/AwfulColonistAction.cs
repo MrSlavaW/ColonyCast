@@ -43,9 +43,5 @@ namespace ColonyCast
             DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), "Awful Colonist", Notification(amount, boughtBy));
         }
 
-        public override float MarketValueOf(int amount, string boughtBy)
-        {
-            return SumAndDestroy(GenerateThings(amount, "Poll"));
-        }
     }
 }

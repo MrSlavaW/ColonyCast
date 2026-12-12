@@ -64,22 +64,13 @@ namespace ColonyCast {
             return null;
         }
 
-        // Market value for pool "Convert" (silver items). -1 = not convertible.
+        // Convert price for pool "Convert": the catalogue price snapshot
+        // (CostSilverStore of this action) — deterministic, no generation roll.
+        // Zero for free poll-only actions; those override when they have a
+        // meaningful base value (Random Weapon/Apparel use def base prices).
         public virtual float MarketValueOf(int amount, string boughtBy)
         {
-            return -1f;
-        }
-
-        protected static float SumAndDestroy(List<Thing> things)
-        {
-            if (things == null) return -1f;
-            float total = 0f;
-            foreach (var t in things)
-            {
-                total += t.MarketValue;
-                t.Destroy(DestroyMode.Vanish);
-            }
-            return total;
+            return CostSilverStore * amount;
         }
 
 

@@ -58,7 +58,11 @@ namespace ColonyCast
 
         public override float MarketValueOf(int amount, string boughtBy)
         {
-            return SumAndDestroy(GenerateThings(amount, boughtBy));
+            // Catalogue price is 0 (poll-only); convert at def base prices.
+            var defs = DefDatabase<ThingDef>.AllDefs
+                .Where(def => def.equipmentType == EquipmentType.Primary)
+                .ToList().TakeRandom(amount);
+            return defs.Sum(d => d.BaseMarketValue);
         }
     }
 }

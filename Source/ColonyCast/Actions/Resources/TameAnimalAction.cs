@@ -68,10 +68,6 @@ namespace ColonyCast
             DropPodManager.createDropAtThings(cell, GenerateThings(amount, boughtBy), defLabel, DropMessage(amount, boughtBy));
         }
 
-        public override float MarketValueOf(int amount, string boughtBy)
-        {
-            return SumAndDestroy(GenerateThings(amount, "Poll"));
-        }
 
         public ValidCommand ToApiCall(int id)
         {
