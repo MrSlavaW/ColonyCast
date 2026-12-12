@@ -14,15 +14,20 @@ namespace ColonyCast
     {
         private Vector2 scroll = Vector2.zero;
 
+        private static readonly Texture2D TexPlace = ContentFinder<Texture2D>.Get("ColonyCastUI/place");
+        private static readonly Texture2D TexRefund = ContentFinder<Texture2D>.Get("ColonyCastUI/refund");
+        private static readonly Texture2D TexConvert = ContentFinder<Texture2D>.Get("ColonyCastUI/convert");
+        private static readonly Texture2D TexDelete = ContentFinder<Texture2D>.Get("ColonyCastUI/delete");
+
         public DropsWindow()
         {
             draggable = true;
-            doCloseButton = true;
+            doCloseButton = false;
             doCloseX = true;
             absorbInputAroundWindow = false;
         }
 
-        public override Vector2 InitialSize => new Vector2(700f, 520f);
+        public override Vector2 InitialSize => new Vector2(560f, 420f);
 
         public override void DoWindowContents(Rect inRect)
         {
@@ -34,7 +39,7 @@ namespace ColonyCast
                 $"Pending rewards ({drops?.Count ?? 0})");
             Text.Font = GameFont.Small;
             Widgets.Label(new Rect(0f, 30f, inRect.width, 22f),
-                "Place puts the reward where you click. Refund returns the paid silver to the buyer.");
+                "Place by clicking a cell · Refund pays the buyer back · Convert turns it into colony silver.");
 
             var outRect = new Rect(0f, 56f, inRect.width, inRect.height - 56f);
             if (drops == null || drops.Count == 0)
@@ -62,18 +67,18 @@ namespace ColonyCast
             string who = string.IsNullOrEmpty(drop.boughtBy) ? "?" : drop.boughtBy;
             DateTime when = drop.receivedTicks > 0 ? new DateTime(drop.receivedTicks) : DateTime.MinValue;
             string whenText = when == DateTime.MinValue ? "" : $" · {when:HH:mm}";
-            Widgets.Label(new Rect(rect.x, rect.y + 2f, 300f, 34f),
+            Widgets.Label(new Rect(rect.x, rect.y + 2f, 262f, 34f),
                 $"{drop.name} x{drop.amount}\nfrom {who} ({source}){whenText}");
 
-            float x = rect.x + 308f;
-            float bw = 92f;
-            if (Widgets.ButtonText(new Rect(x, rect.y + 4f, bw, 28f), "Place"))
+            float x = rect.x + 270f;
+            float bw = 34f;
+            if (IconButton(new Rect(x, rect.y + 2f, bw, bw), TexPlace, "Place here (click a cell)"))
             {
                 BeginTarget(drop, convert: false);
             }
             x += bw + 6f;
             bool canRefund = drop.source == "store" && drop.refundSilver > 0 && !string.IsNullOrEmpty(drop.buyerKey);
-            if (canRefund && Widgets.ButtonText(new Rect(x, rect.y + 4f, bw, 28f), "Refund"))
+            if (canRefund && IconButton(new Rect(x, rect.y + 2f, bw, bw), TexRefund, $"Refund {drop.refundSilver} silver to {who}"))
             {
                 bool ok = ColonyCastAPI.RefundSilver(drop.buyerKey, drop.refundSilver);
                 if (ok)
@@ -88,15 +93,21 @@ namespace ColonyCast
                 }
             }
             x += bw + 6f;
-            if (Widgets.ButtonText(new Rect(x, rect.y + 4f, bw, 28f), "Convert"))
+            if (IconButton(new Rect(x, rect.y + 2f, bw, bw), TexConvert, "Convert to colony silver (click a cell)"))
             {
                 BeginTarget(drop, convert: true);
             }
             x += bw + 6f;
-            if (Widgets.ButtonText(new Rect(x, rect.y + 4f, 84f, 28f), "Delete"))
+            if (IconButton(new Rect(x, rect.y + 2f, bw, bw), TexDelete, "Delete without refund"))
             {
                 PendingDropsComponent.SyncRemoveDrop(drop.id);
             }
+        }
+
+        private static bool IconButton(Rect rect, Texture2D tex, string tooltip)
+        {
+            TooltipHandler.TipRegion(rect, tooltip);
+            return Widgets.ButtonImage(rect, tex);
         }
 
         private void BeginTarget(PendingDrop drop, bool convert)
