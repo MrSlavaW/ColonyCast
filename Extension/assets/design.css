@@ -268,10 +268,9 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 .cc-pawn-tab:hover { color: var(--cc-text); border-color: var(--cc-accent); }
 .cc-pawn-tab.active { color: var(--cc-gold); border-color: var(--cc-accent); }
 .cc-pawn-tab-close { margin-top: auto; }
-.cc-trait { margin-bottom: 8px; }
-.cc-trait-label { font-weight: 700; font-size: 13px; }
-.cc-trait-desc { color: var(--cc-muted); font-size: 12px; line-height: 1.35; margin-top: 2px; }
-.cc-flame { vertical-align: -2px; margin-left: 4px; }
+.cc-incap-chip { border-color: rgba(220, 90, 90, .45); color: #e8a0a0; }
+.cc-skill-flame { flex: none; width: 18px; text-align: center; }
+.cc-flame { vertical-align: -2px; }
 .cc-pawn-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .cc-pawn-avatar {
   width: 44px; height: 44px; flex: none; border-radius: 50%;

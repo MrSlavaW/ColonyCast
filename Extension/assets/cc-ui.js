@@ -1177,30 +1177,42 @@ window.ColonyCastUI = (function () {
           ['Gender', profile.gender || '—'],
           ['Age', (profile.ageYears != null ? profile.ageYears + ' years' : '—')],
           ['Childhood', profile.backstoryChild || '—'],
-          ['Adulthood', profile.backstoryAdulthood || '—'],
-          ['Incapable of', (profile.incapableOf && profile.incapableOf.length) ? profile.incapableOf.join(', ') : 'Nothing']
+          ['Adulthood', profile.backstoryAdulthood || '—']
         ]));
         if (profile.traits && profile.traits.length) {
           var traitsSec = pawnSection('Traits', []);
+          var chips = document.createElement('div');
+          chips.className = 'cc-pawn-chips';
           profile.traits.forEach(function (t) {
+            var chip = document.createElement('span');
+            chip.className = 'cc-pawn-chip';
             var label = typeof t === 'string' ? t : (t.label || '');
             var desc = typeof t === 'string' ? null : t.description;
-            var item = document.createElement('div');
-            item.className = 'cc-trait';
-            var lab = document.createElement('div');
-            lab.className = 'cc-trait-label';
-            lab.textContent = label;
-            item.appendChild(lab);
-            if (desc && desc !== label) {
-              var d = document.createElement('div');
-              d.className = 'cc-trait-desc';
-              d.textContent = desc;
-              item.appendChild(d);
-            }
-            traitsSec.appendChild(item);
+            chip.textContent = label;
+            chip.title = desc && desc !== label ? (label + ' — ' + desc) : label;
+            chips.appendChild(chip);
           });
+          traitsSec.appendChild(chips);
           main.appendChild(traitsSec);
         }
+        var incapSec = pawnSection('Incapable of', []);
+        if (profile.incapableOf && profile.incapableOf.length) {
+          var incapChips = document.createElement('div');
+          incapChips.className = 'cc-pawn-chips';
+          profile.incapableOf.forEach(function (w) {
+            var chip = document.createElement('span');
+            chip.className = 'cc-pawn-chip cc-incap-chip';
+            chip.textContent = w;
+            incapChips.appendChild(chip);
+          });
+          incapSec.appendChild(incapChips);
+        } else {
+          var nothing = document.createElement('div');
+          nothing.className = 'muted';
+          nothing.textContent = 'Nothing';
+          incapSec.appendChild(nothing);
+        }
+        main.appendChild(incapSec);
         if (profile.skills && profile.skills.length) {
           var skillsSec = pawnSection('Skills', []);
           profile.skills.forEach(function (s) {
@@ -1209,13 +1221,14 @@ window.ColonyCastUI = (function () {
             var lab = document.createElement('span');
             lab.className = 'cc-skill-label';
             lab.textContent = displayName(s.label || s.defName || '');
-            if (s.passion === 'major' || s.passion === 'minor') {
-              var flame = document.createElement('span');
-              flame.innerHTML = flameSvg(s.passion === 'major');
-              flame.title = s.passion === 'major' ? 'Burning passion' : 'Passion';
-              lab.appendChild(flame);
-            }
             row.appendChild(lab);
+            var flameSlot = document.createElement('span');
+            flameSlot.className = 'cc-skill-flame';
+            if (s.passion === 'major' || s.passion === 'minor') {
+              flameSlot.innerHTML = flameSvg(s.passion === 'major');
+              flameSlot.title = s.passion === 'major' ? 'Burning passion' : 'Passion';
+            }
+            row.appendChild(flameSlot);
             var bar = document.createElement('div');
             bar.className = 'cc-skill-bar';
             var fill = document.createElement('i');
@@ -1261,20 +1274,7 @@ window.ColonyCastUI = (function () {
       // Panel layout: card block above the list. Overlay CSS fixes the wrap left of the window.
       opts.containerEl.insertBefore(wrap, opts.containerEl.firstChild);
 
-      // Overlay: strip spans from the card top down to the main window's top
-      // boundary (the part of the card above the window), measured by rects.
-      requestAnimationFrame(function () {
-        try {
-          var win = opts.containerEl.closest ? opts.containerEl.closest('.window') : null;
-          if (!win) return;
-          var cardRect = card.getBoundingClientRect();
-          var winRect = win.getBoundingClientRect();
-          var needed = winRect.top - cardRect.top;
-          if (needed > strip.offsetHeight) {
-            strip.style.height = needed + 'px'; // border-box: total height == needed
-          }
-        } catch (e) {}
-      });
+      // Strip stays a compact block at the card top (CSS align-self:flex-start).
     }
 
     function pawnSection(title, rows) {
