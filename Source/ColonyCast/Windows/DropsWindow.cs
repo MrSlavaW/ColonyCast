@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using RimWorld;
 using UnityEngine;
 using Verse;
@@ -27,7 +28,7 @@ namespace ColonyCast
             absorbInputAroundWindow = false;
         }
 
-        public override Vector2 InitialSize => new Vector2(560f, 420f);
+        public override Vector2 InitialSize => new Vector2(340f, 480f);
 
         public override void DoWindowContents(Rect inRect)
         {
@@ -38,22 +39,24 @@ namespace ColonyCast
             Widgets.Label(new Rect(0f, 0f, inRect.width, 30f),
                 $"Pending rewards ({drops?.Count ?? 0})");
             Text.Font = GameFont.Small;
-            Widgets.Label(new Rect(0f, 30f, inRect.width, 22f),
-                "Place by clicking a cell · Refund pays the buyer back · Convert turns it into colony silver.");
+            Widgets.Label(new Rect(0f, 30f, inRect.width, 36f),
+                "Place = click a cell\nRefund = silver back · Convert = silver items");
 
-            var outRect = new Rect(0f, 56f, inRect.width, inRect.height - 56f);
+            var outRect = new Rect(0f, 70f, inRect.width, inRect.height - 70f);
             if (drops == null || drops.Count == 0)
             {
-                Widgets.Label(new Rect(0f, 64f, inRect.width, 40f),
+                Widgets.Label(new Rect(0f, 78f, inRect.width, 60f),
                     "No pending rewards. Purchases and poll wins for things, animals and colonists will appear here.");
                 return;
             }
 
-            float rowH = 38f;
+            float rowH = 54f;
             var viewRect = new Rect(0f, 0f, outRect.width - 16f, drops.Count * rowH);
             Widgets.BeginScrollView(outRect, ref scroll, viewRect);
             float y = 0f;
-            foreach (var drop in drops)
+            // Snapshot: Refund/Delete remove entries during draw — iterating the
+            // live list would throw "collection was modified" and pop the console.
+            foreach (var drop in drops.ToList())
             {
                 DrawRow(new Rect(0f, y, viewRect.width, rowH), drop);
                 y += rowH;
@@ -67,18 +70,20 @@ namespace ColonyCast
             string who = string.IsNullOrEmpty(drop.boughtBy) ? "?" : drop.boughtBy;
             DateTime when = drop.receivedTicks > 0 ? new DateTime(drop.receivedTicks) : DateTime.MinValue;
             string whenText = when == DateTime.MinValue ? "" : $" · {when:HH:mm}";
-            Widgets.Label(new Rect(rect.x, rect.y + 2f, 262f, 34f),
-                $"{drop.name} x{drop.amount}\nfrom {who} ({source}){whenText}");
+            Widgets.Label(new Rect(rect.x, rect.y + 1f, rect.width, 20f),
+                $"{drop.name} x{drop.amount}");
+            Widgets.Label(new Rect(rect.x, rect.y + 24f, 152f, 20f),
+                $"{who} ({source}){whenText}");
 
-            float x = rect.x + 270f;
-            float bw = 34f;
-            if (IconButton(new Rect(x, rect.y + 2f, bw, bw), TexPlace, "Place here (click a cell)"))
+            float x = rect.x + 160f;
+            float bw = 30f;
+            if (IconButton(new Rect(x, rect.y + 12f, bw, bw), TexPlace, "Place here (click a cell)"))
             {
                 BeginTarget(drop, convert: false);
             }
-            x += bw + 6f;
+            x += bw + 5f;
             bool canRefund = drop.source == "store" && drop.refundSilver > 0 && !string.IsNullOrEmpty(drop.buyerKey);
-            if (canRefund && IconButton(new Rect(x, rect.y + 2f, bw, bw), TexRefund, $"Refund {drop.refundSilver} silver to {who}"))
+            if (canRefund && IconButton(new Rect(x, rect.y + 12f, bw, bw), TexRefund, $"Refund {drop.refundSilver} silver to {who}"))
             {
                 bool ok = ColonyCastAPI.RefundSilver(drop.buyerKey, drop.refundSilver);
                 if (ok)
@@ -92,13 +97,13 @@ namespace ColonyCast
                     Log.Warning("ColonyCast: refund failed for drop " + drop.id);
                 }
             }
-            x += bw + 6f;
-            if (IconButton(new Rect(x, rect.y + 2f, bw, bw), TexConvert, "Convert to colony silver (click a cell)"))
+            x += bw + 5f;
+            if (IconButton(new Rect(x, rect.y + 12f, bw, bw), TexConvert, "Convert to colony silver (click a cell)"))
             {
                 BeginTarget(drop, convert: true);
             }
-            x += bw + 6f;
-            if (IconButton(new Rect(x, rect.y + 2f, bw, bw), TexDelete, "Delete without refund"))
+            x += bw + 5f;
+            if (IconButton(new Rect(x, rect.y + 12f, bw, bw), TexDelete, "Delete without refund"))
             {
                 PendingDropsComponent.SyncRemoveDrop(drop.id);
             }

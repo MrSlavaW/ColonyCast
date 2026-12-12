@@ -1,4 +1,5 @@
 using RimWorld;
+using System;
 using System.Collections.Generic;
 using Verse;
 
@@ -25,18 +26,48 @@ namespace ColonyCast
             }
         }
 
-        // Pooled-drop placement: things appear immediately at the clicked cell.
-        public static void createDropAtThings(IntVec3 cell, List<Thing> things, string title, string desc, bool showMessage = true)
+        // Pooled-drop placement: things appear directly on the ground at the
+        // clicked cell (no drop pods), spilling to nearby free cells as needed.
+        // No letter: the arrival letter already notified, this is streamer-initiated.
+        public static void createDropAtThings(IntVec3 cell, List<Thing> things, string title, string desc, bool showMessage = false)
         {
             if (things == null || things.Count == 0) return;
             var currentMap = Find.CurrentMap;
             if (currentMap == null || !cell.IsValid) return;
-            DropPodUtility.DropThingsNear(cell, currentMap, things);
-            if (showMessage)
+            foreach (var t in things)
             {
-                string messageString = "ColonyCastPositiveDroppodMailBody".Translate("", title, desc);
-                AlertManager.ResourceDropNotification(messageString, cell);
+                IntVec3 spot = FindSpawnCell(cell, currentMap, t);
+                GenSpawn.Spawn(t, spot.IsValid ? spot : cell, currentMap);
             }
+        }
+
+        private static IntVec3 FindSpawnCell(IntVec3 center, Map map, Thing thing)
+        {
+            bool isPawn = thing is Pawn;
+            for (int radius = 0; radius <= 6; radius++)
+            {
+                for (int dx = -radius; dx <= radius; dx++)
+                for (int dz = -radius; dz <= radius; dz++)
+                {
+                    if (Math.Max(Math.Abs(dx), Math.Abs(dz)) != radius) continue;
+                    var c = new IntVec3(center.x + dx, center.y, center.z + dz);
+                    if (!c.InBounds(map)) continue;
+                    if (isPawn)
+                    {
+                        if (c.Walkable(map)) return c;
+                        continue;
+                    }
+                    bool blocked = false;
+                    bool canMerge = false;
+                    foreach (var existing in c.GetThingList(map))
+                    {
+                        if (existing.def.passability == Traversability.Impassable) blocked = true;
+                        if (existing.CanStackWith(thing)) canMerge = true;
+                    }
+                    if (canMerge || !blocked) return c;
+                }
+            }
+            return IntVec3.Invalid;
         }
 
         public static void createDropOfThings(List<Thing> things, string title, string desc, bool showMessage = true)
