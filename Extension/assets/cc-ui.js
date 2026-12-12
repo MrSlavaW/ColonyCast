@@ -1271,8 +1271,7 @@ window.ColonyCastUI = (function () {
           var winRect = win.getBoundingClientRect();
           var needed = winRect.top - cardRect.top;
           if (needed > strip.offsetHeight) {
-            var extra = strip.offsetHeight - strip.clientHeight; // padding + border
-            strip.style.height = Math.max(0, needed - extra) + 'px';
+            strip.style.height = needed + 'px'; // border-box: total height == needed
           }
         } catch (e) {}
       });
