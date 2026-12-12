@@ -9,11 +9,11 @@ namespace ColonyCast
 {
     // Bottom-panel ColonyCast tab.
     // Sections: Colonists (portrait grid like the colonist bar + side details)
-    // and Connection (status dot grey=no key / orange=connecting /
-    // red=disconnected / green=connected, server URL, reconnect).
+    // and Settings (gear button, right of the tabs row). Status dot in the
+    // header: grey=no key / orange=connecting / red=disconnected / green=connected.
     public class ColonistTabWindow : MainTabWindow
     {
-        private enum Section { Colonists, Connection, Settings }
+        private enum Section { Colonists, Settings }
 
         private static readonly Texture2D TexGear = ContentFinder<Texture2D>.Get("ColonyCastUI/gear");
         private readonly ColonyCastSettings settingsPage = new ColonyCastSettings();
@@ -71,13 +71,10 @@ namespace ColonyCast
 
             float tabsY = 36f;
             var colonistsRect = new Rect(0f, tabsY, 160f, 28f);
-            var connectionRect = new Rect(168f, tabsY, 160f, 28f);
             if (Widgets.ButtonText(colonistsRect, "Colonists"))
                 section = Section.Colonists;
-            if (Widgets.ButtonText(connectionRect, "Connection"))
-                section = Section.Connection;
             int pendingDrops = PendingDropsComponent.Get()?.drops.Count ?? 0;
-            var dropsRect = new Rect(336f, tabsY, 170f, 28f);
+            var dropsRect = new Rect(168f, tabsY, 170f, 28f);
             if (Widgets.ButtonText(dropsRect, pendingDrops > 0 ? $"Drops ({pendingDrops})" : "Drops"))
                 Find.WindowStack.Add(new DropsWindow());
 
@@ -89,67 +86,25 @@ namespace ColonyCast
 
             if (section == Section.Colonists)
                 Widgets.DrawLineHorizontal(colonistsRect.x, tabsY + 30f, colonistsRect.width);
-            else if (section == Section.Connection)
-                Widgets.DrawLineHorizontal(connectionRect.x, tabsY + 30f, connectionRect.width);
             else if (section == Section.Settings)
                 Widgets.DrawLineHorizontal(gearRect.x, tabsY + 30f, gearRect.width);
 
             Rect body = new Rect(0f, tabsY + 40f, inRect.width, inRect.height - tabsY - 40f);
             if (section == Section.Colonists)
                 DrawColonists(body);
-            else if (section == Section.Settings)
-                DrawSettings(body);
             else
-                DrawConnection(body);
+                DrawSettings(body);
         }
 
         private void DrawSettings(Rect inRect)
         {
-            // Reuse the Mod settings page content (status/secret/URL/loyalty/silver).
-            // Shift up slightly to reclaim the page's built-in top padding.
-            var shifted = new Rect(inRect.x, inRect.y - 24f, inRect.width, inRect.height + 24f);
-            settingsPage.DoWindowContents(shifted);
-        }
-
-        private void DrawConnection(Rect inRect)
-        {
-            float y = inRect.y + 6f;
-            Color dotColor = StatusColor(out var statusLabel);
-            Widgets.DrawBoxSolid(new Rect(0f, y + 3f, 11f, 11f), dotColor);
-            Widgets.Label(new Rect(17f, y, 300f, 24f), "Подключение: " + statusLabel);
-            y += 30f;
-
-            Widgets.Label(new Rect(0f, y, inRect.width, 24f), "Server URL: " + ColonyCastSettings.serverUrl);
-            y += 26f;
-
-            string masked = string.IsNullOrEmpty(ColonyCastSettings.secret)
-                ? "(не задан)"
-                : new string('•', ColonyCastSettings.secret.Length);
-            Widgets.Label(new Rect(0f, y, inRect.width - 120f, 24f), "Secret: " + masked);
-            if (Widgets.ButtonText(new Rect(inRect.width - 110f, y - 2f, 110f, 26f), "Paste"))
-            {
-                string cb = GUIUtility.systemCopyBuffer;
-                if (!string.IsNullOrEmpty(cb))
-                {
-                    ColonyCastSettings.secret = cb.Trim();
-                    Log.Message($"ColonyCast: secret pasted from clipboard ({ColonyCastSettings.secret.Length} chars).");
-                }
-            }
-            y += 26f;
-
-            Widgets.Label(new Rect(0f, y, inRect.width, 24f),
-                "Silver per 2 minutes: " + ColonyCastSettings.silverAwardPoints);
-            y += 34f;
-
-            if (Widgets.ButtonText(new Rect(0f, y, 170f, 30f), "Reconnect"))
-            {
-                ServerInitialise.Init();
-            }
-            y += 42f;
-
-            Widgets.Label(new Rect(0f, y, inRect.width, 60f),
+            // Pairing hint (moved here from the removed Connection section).
+            Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width, 44f),
                 "Pairing: open the ColonyCast extension configuration page on your Twitch channel, " +
-                "copy the secret there and paste it into the mod settings (Options → Mod Settings → ColonyCast).");
+                "copy the secret there and paste it into the Secret field below.");
+            // Reuse the Mod settings page content (status/secret/URL/loyalty/silver).
+            var shifted = new Rect(inRect.x, inRect.y + 20f, inRect.width, inRect.height);
+            settingsPage.DoWindowContents(shifted);
         }
 
         private void DrawColonists(Rect inRect)
