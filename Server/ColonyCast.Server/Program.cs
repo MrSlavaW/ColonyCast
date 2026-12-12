@@ -2745,7 +2745,52 @@ public sealed class ChannelState
         cmd.Parameters.AddWithValue("$now", NowIso());
         cmd.Parameters.AddWithValue("$stream", (object?)StreamStartedAt ?? DBNull.Value);
         cmd.ExecuteNonQuery();
-        if (!string.IsNullOrEmpty(displayName)) KickIdentityResolve(userId, displayName);
+        if (!string.IsNullOrEmpty(userId))
+        {
+            KickIdentityResolve(userId, displayName);
+        }
+        else if (!string.IsNullOrEmpty(displayName) && ServerStore.Identity is { Configured: true } resolver)
+        {
+            // Opaque-only ping (no Identity Link): if the client sent a plausible
+            // login, resolve it to the real user_id and re-key the presence row
+            // so the viewer merges with their userId-based entries.
+            string login = displayName!;
+            string channelId = ChannelId;
+            string oldKey = identityKey;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var resolved = await resolver.ResolveByLoginAsync(login).ConfigureAwait(false);
+                    if (!resolved.available || string.IsNullOrEmpty(resolved.userId)) return;
+                    string newKey = "u:" + resolved.userId;
+                    using var c2 = OpenDb(_dbPath);
+                    using var ins = c2.CreateCommand();
+                    ins.CommandText = """
+                        INSERT INTO viewer_presence (channel_id, identity_key, user_id, opaque_id, display_name, last_open_utc, stream_started_at)
+                        SELECT channel_id, $newKey, $uid, opaque_id, display_name, last_open_utc, stream_started_at
+                        FROM viewer_presence WHERE channel_id = $cid AND identity_key = $oldKey
+                        ON CONFLICT(channel_id, identity_key) DO UPDATE SET
+                            last_open_utc = MAX(viewer_presence.last_open_utc, excluded.last_open_utc),
+                            display_name = COALESCE(viewer_presence.display_name, excluded.display_name)
+                        """;
+                    ins.Parameters.AddWithValue("$newKey", newKey);
+                    ins.Parameters.AddWithValue("$uid", resolved.userId);
+                    ins.Parameters.AddWithValue("$cid", channelId);
+                    ins.Parameters.AddWithValue("$oldKey", oldKey);
+                    ins.ExecuteNonQuery();
+                    using var del = c2.CreateCommand();
+                    del.CommandText = "DELETE FROM viewer_presence WHERE channel_id = $cid AND identity_key = $oldKey";
+                    del.Parameters.AddWithValue("$cid", channelId);
+                    del.Parameters.AddWithValue("$oldKey", oldKey);
+                    del.ExecuteNonQuery();
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"[presence] upgrade failed for {login}: {ex.Message}");
+                }
+            });
+        }
     }
 
     // Distinct viewers connected to this channel (menu openers, bound viewers,
@@ -2827,6 +2872,23 @@ public sealed class ChannelState
                     if (!PlausibleName(e.displayName) && PlausibleName(disp)) e.displayName = disp;
                 }
             }
+        }
+
+        // Merge opaque-only duplicates into userId entries when provably the
+        // same person: same plausible display name, or opaque == "U"+userId
+        // (test harness / some clients only ever send the opaque id).
+        var userEntries = byKey.Values.Where(e => !string.IsNullOrEmpty(e.userId)).ToList();
+        foreach (var orphan in byKey.Values.Where(e => string.IsNullOrEmpty(e.userId)).ToList())
+        {
+            var match = userEntries.FirstOrDefault(u =>
+                (PlausibleName(orphan.displayName) && string.Equals(u.displayName, orphan.displayName, StringComparison.OrdinalIgnoreCase)) ||
+                orphan.opaqueId == "U" + u.userId);
+            if (match == null) continue;
+            match.opaqueId ??= orphan.opaqueId;
+            if (string.Compare(orphan.lastOpenUtc ?? "", match.lastOpenUtc ?? "", StringComparison.Ordinal) > 0)
+                match.lastOpenUtc = orphan.lastOpenUtc;
+            match.openedCurrentStream |= orphan.openedCurrentStream;
+            byKey.Remove("o:" + orphan.opaqueId);
         }
 
         var result = byKey.Values
