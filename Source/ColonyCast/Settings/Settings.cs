@@ -41,10 +41,12 @@ namespace ColonyCast
 
         public void DoWindowContents(Rect rect)
         {
-            Rect accountLinkHeader = new Rect(0, 32f, rect.width, 64f);
+            // Origin-relative so the same content can render inside the
+            // ColonyCast tab window as well as the Mod settings page.
+            Rect accountLinkHeader = new Rect(rect.x, rect.y + 32f, rect.width, 64f);
             Widgets.Label(accountLinkHeader, "<size=32>Account Link</size>");
 
-            Rect statusGroup = new Rect(0, accountLinkHeader.y + accountLinkHeader.height + 10f, rect.width, 48f);
+            Rect statusGroup = new Rect(rect.x, accountLinkHeader.y + accountLinkHeader.height + 10f, rect.width, 48f);
 
             GUI.BeginGroup(statusGroup);
 
@@ -73,7 +75,7 @@ namespace ColonyCast
 
             GUI.EndGroup();
 
-            Rect secretGroup = new Rect(0, statusGroup.y + statusGroup.height + 20f, rect.width, 72f);
+            Rect secretGroup = new Rect(rect.x, statusGroup.y + statusGroup.height + 20f, rect.width, 72f);
 
             GUI.BeginGroup(secretGroup);
 
@@ -112,7 +114,7 @@ namespace ColonyCast
 
             GUI.EndGroup();
 
-            Rect urlGroup = new Rect(0, secretGroup.y + secretGroup.height + 10f, rect.width, 24f);
+            Rect urlGroup = new Rect(rect.x, secretGroup.y + secretGroup.height + 10f, rect.width, 24f);
             GUI.BeginGroup(urlGroup);
             Rect urlLabel = new Rect(0, 0, defaultWidth, 24f);
             Widgets.Label(urlLabel, "Server URL:");
@@ -125,10 +127,10 @@ namespace ColonyCast
             }
             GUI.EndGroup();
 
-            Rect loyaltyStoreHeader = new Rect(0, urlGroup.y + urlGroup.height + 10f, rect.width, 64f);
+            Rect loyaltyStoreHeader = new Rect(rect.x, urlGroup.y + urlGroup.height + 10f, rect.width, 64f);
             Widgets.Label(loyaltyStoreHeader, "<size=32>Loyalty Settings</size>");
 
-            Rect itemStoreGroup = new Rect(0, loyaltyStoreHeader.y + loyaltyStoreHeader.height + 10f, rect.width, 24f);
+            Rect itemStoreGroup = new Rect(rect.x, loyaltyStoreHeader.y + loyaltyStoreHeader.height + 10f, rect.width, 24f);
 
             if (CommandOptionListController.commandOptionList != null)
             {
@@ -160,7 +162,7 @@ namespace ColonyCast
                 Widgets.Label(itemStoreGroup, "Cannot edit items without proper connection to ColonyCast Servers");
             }
 
-            Rect silversPerGroup = new Rect(0, itemStoreGroup.y + itemStoreGroup.height + 10f, rect.width, 24f);
+            Rect silversPerGroup = new Rect(rect.x, itemStoreGroup.y + itemStoreGroup.height + 10f, rect.width, 24f);
             GUI.BeginGroup(silversPerGroup);
 
             Rect silverLabel = new Rect(0, 0, defaultWidth, 24f);
@@ -180,7 +182,7 @@ namespace ColonyCast
 
             GUI.EndGroup();
 
-            Rect AdditionalInfoGroup = new Rect(0, silversPerGroup.y + 70f, rect.width, 50f);
+            Rect AdditionalInfoGroup = new Rect(rect.x, silversPerGroup.y + 70f, rect.width, 50f);
             GUI.BeginGroup(AdditionalInfoGroup);
 
             Rect additionalInfoLabel = new Rect(0, 0, 2 * defaultWidth, 24f);

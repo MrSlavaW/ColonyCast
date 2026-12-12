@@ -13,7 +13,10 @@ namespace ColonyCast
     // red=disconnected / green=connected, server URL, reconnect).
     public class ColonistTabWindow : MainTabWindow
     {
-        private enum Section { Colonists, Connection }
+        private enum Section { Colonists, Connection, Settings }
+
+        private static readonly Texture2D TexGear = ContentFinder<Texture2D>.Get("ColonyCastUI/gear");
+        private readonly ColonyCastSettings settingsPage = new ColonyCastSettings();
 
         private Section section = Section.Colonists;
         private Vector2 scrollPos = Vector2.zero;
@@ -77,16 +80,35 @@ namespace ColonyCast
             var dropsRect = new Rect(336f, tabsY, 170f, 28f);
             if (Widgets.ButtonText(dropsRect, pendingDrops > 0 ? $"Drops ({pendingDrops})" : "Drops"))
                 Find.WindowStack.Add(new DropsWindow());
+
+            // Gear button at the right end of the tabs row -> Settings section.
+            var gearRect = new Rect(inRect.width - 34f, tabsY, 28f, 28f);
+            TooltipHandler.TipRegion(gearRect, "Settings");
+            if (Widgets.ButtonImage(gearRect, TexGear))
+                section = section == Section.Settings ? Section.Colonists : Section.Settings;
+
             if (section == Section.Colonists)
                 Widgets.DrawLineHorizontal(colonistsRect.x, tabsY + 30f, colonistsRect.width);
-            else
+            else if (section == Section.Connection)
                 Widgets.DrawLineHorizontal(connectionRect.x, tabsY + 30f, connectionRect.width);
+            else if (section == Section.Settings)
+                Widgets.DrawLineHorizontal(gearRect.x, tabsY + 30f, gearRect.width);
 
             Rect body = new Rect(0f, tabsY + 40f, inRect.width, inRect.height - tabsY - 40f);
             if (section == Section.Colonists)
                 DrawColonists(body);
+            else if (section == Section.Settings)
+                DrawSettings(body);
             else
                 DrawConnection(body);
+        }
+
+        private void DrawSettings(Rect inRect)
+        {
+            // Reuse the Mod settings page content (status/secret/URL/loyalty/silver).
+            // Shift up slightly to reclaim the page's built-in top padding.
+            var shifted = new Rect(inRect.x, inRect.y - 24f, inRect.width, inRect.height + 24f);
+            settingsPage.DoWindowContents(shifted);
         }
 
         private void DrawConnection(Rect inRect)
