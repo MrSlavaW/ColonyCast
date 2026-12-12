@@ -271,7 +271,7 @@ app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
     var body = await req.ReadFromJsonAsync<BuyRequest>();
     if (body == null || string.IsNullOrEmpty(body.actionHash))
         return Results.BadRequest(new { error = "actionHash required" });
-    int amount = Math.Clamp(body.amount <= 0 ? 1 : body.amount, 1, 10);
+    int amount = Math.Clamp(body.amount <= 0 ? 1 : body.amount, 1, 999);
     var ch = store.Channel(u.ChannelId);
     var result = ch.TryBuy(u.OpaqueId, body.actionHash, amount, SanitizeDisplayName(body.displayName));
     if (!result.Ok)

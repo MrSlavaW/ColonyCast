@@ -80,6 +80,14 @@ input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
 }
 .qty-btn:hover { border-color: var(--cc-accent); }
 .qty-val { display: inline-block; min-width: 20px; text-align: center; font-weight: 700; }
+.qty-input {
+  appearance: textfield; -webkit-appearance: textfield; -moz-appearance: textfield;
+  background: transparent; border: none; color: inherit; font-family: var(--cc-font); font-size: inherit;
+  width: 48px; padding: 0; outline: none;
+}
+.qty-input:focus { color: var(--cc-accent); }
+.qty-input::-webkit-outer-spin-button, .qty-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.qty-row-inline { display: inline-flex; margin: 0 6px; vertical-align: middle; }
 
 /* Poll options (shared widget; overlay.css may refine) */
 .poll-option {

@@ -270,6 +270,66 @@ window.ColonyCastUI = (function () {
     var allItems = [];
     var activeCategory = null; // null = All
     var cooldownUntil = {};    // actionHash -> ts ms
+    var qtyByHash = {};        // actionHash -> chosen quantity (survives re-renders)
+    var QTY_MAX = 999;
+
+    function getQty(hash) {
+      var q = qtyByHash[hash];
+      return (typeof q === 'number' && q >= 1) ? q : 1;
+    }
+    function setQty(hash, v) {
+      v = Math.floor(Number(v));
+      if (!isFinite(v)) v = 1;
+      v = Math.min(QTY_MAX, Math.max(1, v));
+      qtyByHash[hash] = v;
+      return v;
+    }
+
+    // Shared quantity stepper with manual input (grid cards + panel rows).
+    function createQtyControl(item, onChange, inline) {
+      var wrap = document.createElement('div');
+      wrap.className = 'qty-row' + (inline ? ' qty-row-inline' : '');
+      var minus = document.createElement('button');
+      minus.type = 'button'; minus.className = 'qty-btn'; minus.textContent = '−';
+      var input = document.createElement('input');
+      input.type = 'text'; input.inputMode = 'numeric'; input.autocomplete = 'off';
+      input.className = 'qty-val qty-input';
+      input.dataset.hash = item.actionHash;
+      input.value = String(getQty(item.actionHash));
+      input.setAttribute('aria-label', 'Quantity');
+      var plus = document.createElement('button');
+      plus.type = 'button'; plus.className = 'qty-btn'; plus.textContent = '+';
+      wrap.appendChild(minus);
+      wrap.appendChild(input);
+      wrap.appendChild(plus);
+
+      function apply(v) {
+        var clamped = setQty(item.actionHash, v);
+        input.value = String(clamped);
+        onChange(clamped);
+        return clamped;
+      }
+      minus.addEventListener('click', function () { apply(getQty(item.actionHash) - 1); });
+      plus.addEventListener('click', function () { apply(getQty(item.actionHash) + 1); });
+      input.addEventListener('input', function () {
+        var digits = input.value.replace(/\D/g, '');
+        if (!digits) return; // mid-typing empty: keep last committed qty
+        var p = parseInt(digits, 10);
+        if (p > QTY_MAX) { p = QTY_MAX; input.value = String(p); }
+        setQty(item.actionHash, p);
+        onChange(getQty(item.actionHash));
+      });
+      function commit() {
+        var p = parseInt(input.value.replace(/\D/g, ''), 10);
+        apply(isNaN(p) ? getQty(item.actionHash) : p);
+      }
+      input.addEventListener('change', commit);
+      input.addEventListener('blur', commit);
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { commit(); input.blur(); }
+      });
+      return wrap;
+    }
 
     function onBalance() { if (opts.onBalance) opts.onBalance(balance); }
 
@@ -377,32 +437,17 @@ window.ColonyCastUI = (function () {
       name.textContent = displayName(item.name);
       card.appendChild(name);
 
-      var qtyVal = 1;
       var costRow = document.createElement('div');
       costRow.className = 'item-cost';
       costRow.appendChild(silverIconEl());
       costRow.appendChild(document.createTextNode(' ' + item.costSilverStore));
       card.appendChild(costRow);
 
-      var qtyRow = document.createElement('div');
-      qtyRow.className = 'qty-row';
-      var minus = document.createElement('button');
-      minus.type = 'button'; minus.className = 'qty-btn'; minus.textContent = '−';
-      var qtySpan = document.createElement('span');
-      qtySpan.className = 'qty-val';
-      qtySpan.textContent = '1';
-      var plus = document.createElement('button');
-      plus.type = 'button'; plus.className = 'qty-btn'; plus.textContent = '+';
-      qtyRow.appendChild(minus);
-      qtyRow.appendChild(qtySpan);
-      qtyRow.appendChild(plus);
-      card.appendChild(qtyRow);
-
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'buy-btn';
       function refreshBtn() {
-        var total = item.costSilverStore * qtyVal;
+        var total = item.costSilverStore * getQty(item.actionHash);
         var cooling = Date.now() < (cooldownUntil[item.actionHash] || 0);
         btn.innerHTML = '';
         if (cooling) {
@@ -413,13 +458,8 @@ window.ColonyCastUI = (function () {
         }
         btn.disabled = cooling || !sessionActive || balance < total;
       }
-      minus.addEventListener('click', function () {
-        qtyVal = Math.max(1, qtyVal - 1); qtySpan.textContent = String(qtyVal); refreshBtn();
-      });
-      plus.addEventListener('click', function () {
-        qtyVal = Math.min(10, qtyVal + 1); qtySpan.textContent = String(qtyVal); refreshBtn();
-      });
-      btn.addEventListener('click', function () { buy(item, qtyVal, refreshBtn); });
+      card.appendChild(createQtyControl(item, function () { refreshBtn(); }, false));
+      btn.addEventListener('click', function () { buy(item, getQty(item.actionHash), refreshBtn); });
       card.appendChild(btn);
       refreshBtn();
       return card;
@@ -452,15 +492,22 @@ window.ColonyCastUI = (function () {
       btn.textContent = 'Buy';
       function refreshBtn() {
         var cooling = Date.now() < (cooldownUntil[item.actionHash] || 0);
-        btn.disabled = cooling || !sessionActive || balance < item.costSilverStore;
+        btn.disabled = cooling || !sessionActive || balance < item.costSilverStore * getQty(item.actionHash);
       }
-      btn.addEventListener('click', function () { buy(item, 1, refreshBtn); });
+      row.appendChild(createQtyControl(item, function () { refreshBtn(); }, true));
+      btn.addEventListener('click', function () { buy(item, getQty(item.actionHash), refreshBtn); });
       row.appendChild(btn);
       refreshBtn();
       return row;
     }
 
     function render() {
+      // Preserve focus if the user is typing a quantity while a refresh hits.
+      var activeQtyHash = null;
+      var ae = document.activeElement;
+      if (ae && ae.classList && ae.classList.contains('qty-input') && opts.groupsEl.contains(ae)) {
+        activeQtyHash = ae.dataset.hash;
+      }
       favHashes = loadFavouriteHashes();
       var items = visibleItems();
       opts.groupsEl.innerHTML = '';
@@ -485,6 +532,16 @@ window.ColonyCastUI = (function () {
       }
       if (items.length === 0) {
         opts.groupsEl.innerHTML = '<div class="muted">No items match. Is the mod connected?</div>';
+      }
+      if (activeQtyHash) {
+        var inputs = opts.groupsEl.querySelectorAll('.qty-input');
+        for (var i = 0; i < inputs.length; i++) {
+          if (inputs[i].dataset.hash === activeQtyHash) {
+            inputs[i].focus();
+            try { inputs[i].setSelectionRange(inputs[i].value.length, inputs[i].value.length); } catch (e) {}
+            break;
+          }
+        }
       }
     }
 
