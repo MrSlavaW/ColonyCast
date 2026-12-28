@@ -84,6 +84,23 @@
       <button type="button" id="cpConnectBtn">Connect Channel Points</button>
       <button type="button" id="cpDisconnectBtn" disabled>Disconnect</button>
     </p>
+    <hr class="form-divider" />
+    <strong>Map a reward to a command</strong>
+    <p class="muted">Create the custom reward in your Twitch dashboard first
+    (Creator Dashboard → Rewards). Paste its ID from the dashboard URL or use its
+    exact title, then pick the game command it should trigger.</p>
+    <div class="form-grid">
+      <div class="form-row">
+        <span class="form-label">Reward ID (optional)<br /><input id="cpRewardId" type="text" size="28" placeholder="reward id from dashboard" /></span>
+        <span class="form-label">Reward title<br /><input id="cpRewardTitle" type="text" size="28" placeholder="exact dashboard title" /></span>
+      </div>
+      <div class="form-row">
+        <span class="form-label">Command<br /><select id="cpCommandSel"></select></span>
+        <span class="form-label">Amount<br /><input id="cpAmount" type="number" min="1" max="999" value="1" style="width:72px" /></span>
+      </div>
+    </div>
+    <p><button type="button" id="cpSaveBtn">Save mapping</button></p>
+    <pre id="cpMappings">—</pre>
   </div>
   <script src="assets/extension.js"></script>
   <script src="assets/cc-ui.js"></script>
@@ -175,11 +192,66 @@
           .catch(function (err) { cpStatusEl.textContent = 'Disconnect failed: ' + err.message; });
       });
 
+      var cpMappingsEl = document.getElementById('cpMappings');
+      var cpCommandSel = document.getElementById('cpCommandSel');
+
+      function refreshCpMappings() {
+        window.ColonyCast.authFetch('/twitch/channel-points/rewards')
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            var rows = (d.rewards || []).map(function (m) {
+              return (m.rewardId || 'title: ' + m.title) + '  →  ' + m.actionHash + ' x' + m.amount;
+            });
+            cpMappingsEl.textContent = rows.length ? rows.join('\n')
+              : 'No mappings yet. For a first test: reward title "Test" → command "Channel Points Test" x1.';
+          })
+          .catch(function (err) { cpMappingsEl.textContent = 'Mappings load failed: ' + err.message; });
+      }
+
+      function loadCpCommands() {
+        window.ColonyCast.authFetch('/twitch/commands')
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            cpCommandSel.innerHTML = '';
+            (d.commands || []).forEach(function (c) {
+              var opt = document.createElement('option');
+              opt.value = c.actionHash;
+              opt.textContent = (c.category ? c.category + ': ' : '') + (c.name || c.actionHash);
+              if (c.name === 'Channel Points Test') opt.selected = true;
+              cpCommandSel.appendChild(opt);
+            });
+            cpMappingsEl.textContent = cpMappingsEl.textContent === '—' ? 'Loaded ' + (d.commands || []).length + ' commands.' : cpMappingsEl.textContent;
+          })
+          .catch(function (err) { cpMappingsEl.textContent = 'Commands load failed: ' + err.message; });
+      }
+
+      document.getElementById('cpSaveBtn').addEventListener('click', function () {
+        var body = {
+          rewardId: document.getElementById('cpRewardId').value.trim(),
+          title: document.getElementById('cpRewardTitle').value.trim(),
+          actionHash: cpCommandSel.value,
+          amount: parseInt(document.getElementById('cpAmount').value, 10) || 1
+        };
+        window.ColonyCast.authFetch('/twitch/channel-points/rewards', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        })
+          .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+          .then(function (res) {
+            if (!res.ok) throw new Error(res.d.message || res.d.error || 'save failed');
+            refreshCpMappings();
+          })
+          .catch(function (err) { cpMappingsEl.textContent = 'Save failed: ' + err.message; });
+      });
+
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
           form.loadCommands();
           refreshCpStatus();
+          loadCpCommands();
+          refreshCpMappings();
         }
       }, 300);
       setTimeout(function () { clearInterval(check); }, 15000);

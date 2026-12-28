@@ -33,7 +33,8 @@ namespace ColonyCast
             new RainingMenAction(),
             new RatSwarmEvent(),
             new RemoveAllMedicineAction(),
-            new MeteoriteAction()
+            new MeteoriteAction(),
+            new ChannelPointsTestAction()
         };
     }
 }
