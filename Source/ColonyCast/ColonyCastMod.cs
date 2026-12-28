@@ -15,6 +15,7 @@ namespace ColonyCast
             // never have to edit the address by hand after updating the mod.
             if (ColonyCastSettings.serverUrl != null &&
                 (ColonyCastSettings.serverUrl.Contains("herokuapp.com")
+                 || ColonyCastSettings.serverUrl == "http://92-5-239-0.sslip.io:8443/"
 #if !DEBUG
                  || ColonyCastSettings.serverUrl == "http://localhost:8080/"
 #endif
