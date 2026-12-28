@@ -243,7 +243,12 @@ app.MapGet("/twitch/pairing", (HttpRequest req) =>
     if (ExtClaims(req, out var u) is { } err) return err;
     if (u.Role != "broadcaster") return Results.Json(new { error = "forbidden" }, statusCode: 403);
     string secret = store.GetOrCreatePairingSecret(u.ChannelId);
-    return Results.Ok(new { channel_id = u.ChannelId, modSecret = secret, serverUrl = $"{req.Scheme}://{req.Host}/" });
+    // Behind the Caddy TLS terminator req.Scheme is http; public hosts are https.
+    string hostForUrl = req.Host.Value ?? "localhost";
+    bool localHost = hostForUrl.StartsWith("localhost", StringComparison.OrdinalIgnoreCase)
+        || hostForUrl.StartsWith("127.", StringComparison.Ordinal);
+    string schemeForUrl = localHost ? req.Scheme : "https";
+    return Results.Ok(new { channel_id = u.ChannelId, modSecret = secret, serverUrl = $"{schemeForUrl}://{req.Host}/" });
 });
 
 // ---- Extension: catalogue + polls ------------------------------------------
