@@ -18,6 +18,7 @@ using System.Threading;
 //   COLONYCAST_JWT_KEY           HMAC key for mod JWTs (default: dev-only-key-change-me)
 //   COLONYCAST_DEV_KEY           X-Dev-Key header value for /dev/* (default: dev)
 //   COLONYCAST_TWITCH_EXT_SECRET extension shared secret (base64), required for /twitch/*
+//   COLONYCAST_TWITCH_USER_TOKEN broadcaster OAuth token (channel:read:redemptions) for EventSub Channel Points; falls back to app credentials
 //   COLONYCAST_EXTENSION_ROOT    path to Extension/ served statically (default: walk up from cwd)
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -86,6 +87,17 @@ var pubsub = new PubSubSender(
     Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID"),
     Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_OWNER_ID"),
     extSecretB64);
+
+// Channel Points via EventSub websocket (optional; needs client id + either a
+// broadcaster user token with channel:read:redemptions scope or app credentials).
+var channelPoints = new ChannelPointsEventSubClient(
+    store,
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_ID")
+        ?? Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID"),
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_SECRET") ?? extSecretB64,
+    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_USER_TOKEN"),
+    (cid, payload) => pubsub.Publish(cid, payload));
+_ = Task.Run(() => channelPoints.RunAsync());
 
 // ---- JWT helpers -----------------------------------------------------------
 
@@ -283,6 +295,35 @@ app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
     }
     pubsub.Publish(u.ChannelId, new { type = "store_purchase", actionHash = body.actionHash, amount });
     return Results.Ok(new { balance = result.Balance, queued = result.Queued, purchaseLimit = ch.PurchaseLimit, purchasesRemaining = ch.PurchaseRemaining(u.OpaqueId) });
+});
+
+// ---- Channel Points rewards (mapping admin) ---------------------------------
+app.MapGet("/twitch/channel-points/rewards", (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    var ch = store.Channel(u.ChannelId);
+    return Results.Ok(new { eventsubEnabled = channelPoints.Enabled, rewards = ch.ListChannelPointRewards() });
+});
+
+app.MapPost("/twitch/channel-points/rewards", async (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
+    var body = await req.ReadFromJsonAsync<ChannelPointRewardRequest>();
+    if (body == null) return Results.BadRequest(new { error = "body required" });
+    var (ok, error) = store.Channel(u.ChannelId).UpsertChannelPointReward(body.rewardId, body.title, body.actionHash, body.amount);
+    if (!ok) return Results.BadRequest(new { error, message = error });
+    return Results.Ok(new { rewards = store.Channel(u.ChannelId).ListChannelPointRewards() });
+});
+
+app.MapDelete("/twitch/channel-points/rewards", (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
+    string rid = req.Query["rewardId"].ToString();
+    string tit = req.Query["title"].ToString();
+    bool deleted = store.Channel(u.ChannelId).DeleteChannelPointReward(rid, tit);
+    return Results.Ok(new { deleted, rewards = store.Channel(u.ChannelId).ListChannelPointRewards() });
 });
 
 app.MapGet("/twitch/polls/current", (HttpRequest req) =>
@@ -765,6 +806,19 @@ app.MapPost("/dev/grant", async (HttpRequest req) =>
     return Results.Ok(new { balance = ch.AccrueAndBalance(body.userId) });
 });
 
+// Simulates an EventSub channel-points redemption through the same handler
+// path as the websocket client, for harness testing without Twitch.
+app.MapPost("/dev/channel-points/redeem", async (HttpRequest req) =>
+{
+    if (!IsDev(req)) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<ChannelPointRedeemRequest>();
+    if (body == null) return Results.BadRequest(new { error = "body required" });
+    string cid = string.IsNullOrWhiteSpace(body.channelId) ? DevChannel(req) : body.channelId!;
+    var (ok, message, actionHash) = store.Channel(cid).TryRedeemChannelPoints(body.rewardId, body.title, body.userId, body.userLogin, body.displayName);
+    if (ok) pubsub.Publish(cid, new { type = "channel_points_purchase", actionHash, title = body.title, rewardId = body.rewardId });
+    return Results.Ok(new { ok, message, actionHash, queued = store.Channel(cid).PeekQueue().Count });
+});
+
 app.MapGet("/dev/state", (HttpRequest req) =>
 {
     if (!IsDev(req)) return Results.Unauthorized();
@@ -1208,6 +1262,24 @@ public sealed class CommandDto
     public string? boughtBy { get; set; }
     public string? colonyId { get; set; } // server-internal queue scoping
     public string? buyerKey { get; set; } // stable buyer identity ("o:<opaque>" / "u:<id>") for refunds; null for poll wins
+}
+
+public sealed class ChannelPointRewardRequest
+{
+    public string? rewardId { get; set; }
+    public string? title { get; set; }
+    public string? actionHash { get; set; }
+    public int amount { get; set; }
+}
+
+public sealed class ChannelPointRedeemRequest
+{
+    public string? channelId { get; set; }
+    public string? rewardId { get; set; }
+    public string? title { get; set; }
+    public string? userId { get; set; }
+    public string? userLogin { get; set; }
+    public string? displayName { get; set; }
 }
 
 public sealed class RefundRequest
@@ -1667,6 +1739,11 @@ public sealed class ServerStore
                 tie INTEGER NOT NULL DEFAULT 0,
                 quorum_met INTEGER NOT NULL DEFAULT 1,
                 cancelled INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS channel_points_rewards (
+                channel_id TEXT NOT NULL, reward_id TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
+                action_hash TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (channel_id, reward_id, title)
             );
             """;
         cmd.ExecuteNonQuery();
@@ -2733,6 +2810,99 @@ public sealed class ChannelState
             _lastLocalBuyUtc[localKey] = now;
             Enqueue(new CommandDto { actionHash = actionHash, amount = amount, boughtBy = displayName ?? userId, colonyId = colony, buyerKey = "o:" + userId }); // persisted enqueue; mod binds colonists to this identity
             return BuyResult.Success(newBalance);
+        }
+    }
+
+    // ---- Channel Points rewards (Twitch EventSub redemptions -> queue) -------
+    // Mapping: a Twitch custom reward (by id, title as fallback) -> catalogue
+    // actionHash, enqueued without silver charge (points are Twitch currency).
+    public (bool ok, string error) UpsertChannelPointReward(string? rewardId, string? title, string? actionHash, int amount)
+    {
+        if (string.IsNullOrWhiteSpace(actionHash)) return (false, "actionHash required");
+        string rid = (rewardId ?? "").Trim(), tit = (title ?? "").Trim();
+        if (rid.Length == 0 && tit.Length == 0) return (false, "rewardId or title required");
+        lock (_lock)
+        {
+            if (!_valid.ContainsKey(actionHash))
+                return (false, "unknown_item: actionHash is not in the catalogue registered by the mod.");
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                INSERT INTO channel_points_rewards (channel_id, reward_id, title, action_hash, amount)
+                VALUES ($cid, $rid, $tit, $hash, $amount)
+                ON CONFLICT(channel_id, reward_id, title) DO UPDATE SET action_hash=$hash, amount=$amount
+                """;
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$rid", rid);
+            cmd.Parameters.AddWithValue("$tit", tit);
+            cmd.Parameters.AddWithValue("$hash", actionHash);
+            cmd.Parameters.AddWithValue("$amount", Math.Clamp(amount <= 0 ? 1 : amount, 1, 999));
+            cmd.ExecuteNonQuery();
+            return (true, "");
+        }
+    }
+
+    public List<object> ListChannelPointRewards()
+    {
+        lock (_lock)
+        {
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT reward_id, title, action_hash, amount FROM channel_points_rewards WHERE channel_id = $cid ORDER BY title, reward_id";
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            using var r = cmd.ExecuteReader();
+            var list = new List<object>();
+            while (r.Read())
+                list.Add(new { rewardId = r.GetString(0), title = r.GetString(1), actionHash = r.GetString(2), amount = r.GetInt32(3) });
+            return list;
+        }
+    }
+
+    public bool DeleteChannelPointReward(string? rewardId, string? title)
+    {
+        lock (_lock)
+        {
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "DELETE FROM channel_points_rewards WHERE channel_id = $cid AND reward_id = $rid AND lower(title) = lower($tit)";
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$rid", (rewardId ?? "").Trim());
+            cmd.Parameters.AddWithValue("$tit", (title ?? "").Trim());
+            return cmd.ExecuteNonQuery() > 0;
+        }
+    }
+
+    public (bool ok, string message, string? actionHash) TryRedeemChannelPoints(string? rewardId, string? title, string? userId, string? userLogin, string? displayName)
+    {
+        lock (_lock)
+        {
+            string? hash = null; int amount = 1;
+            using (var conn = OpenDb(_dbPath))
+            {
+                (bool found, string? h, int a) Lookup(string sql, string val)
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = sql;
+                    cmd.Parameters.AddWithValue("$cid", ChannelId);
+                    cmd.Parameters.AddWithValue("$v", val);
+                    using var r = cmd.ExecuteReader();
+                    return r.Read() ? (true, r.GetString(0), r.GetInt32(1)) : (false, null, 1);
+                }
+                if (!string.IsNullOrWhiteSpace(rewardId))
+                    (var f, hash, amount) = Lookup("SELECT action_hash, amount FROM channel_points_rewards WHERE channel_id = $cid AND reward_id = $v LIMIT 1", rewardId!.Trim());
+                if (hash == null && !string.IsNullOrWhiteSpace(title))
+                    (var f, hash, amount) = Lookup("SELECT action_hash, amount FROM channel_points_rewards WHERE channel_id = $cid AND lower(title) = lower($v) LIMIT 1", title!.Trim());
+            }
+            if (hash == null) return (false, "no_mapping_for_reward", null);
+            if (!_valid.ContainsKey(hash)) return (false, "unknown_item", hash);
+            string by = !string.IsNullOrWhiteSpace(displayName) ? displayName!
+                : !string.IsNullOrWhiteSpace(userLogin) ? userLogin!
+                : !string.IsNullOrWhiteSpace(userId) ? userId! : "channel-points";
+            by = by.Trim();
+            if (by.Length > 25) by = by[..25];
+            string? buyerKey = !string.IsNullOrWhiteSpace(userId) ? "u:" + userId!.Trim() : null;
+            Enqueue(new CommandDto { actionHash = hash, amount = Math.Clamp(amount <= 0 ? 1 : amount, 1, 999), boughtBy = by, buyerKey = buyerKey });
+            return (true, "", hash);
         }
     }
 
