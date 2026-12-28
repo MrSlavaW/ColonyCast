@@ -117,7 +117,20 @@ public sealed class ChannelPointsEventSubClient
                     sessionId = session.TryGetProperty("id", out var sid) ? sid.GetString() : null;
                     if (session.TryGetProperty("keepalive_timeout_seconds", out var ka)) keepaliveSec = ka.GetInt32();
                     if (sessionId == null) { Console.WriteLine("[channelpoints] session_welcome without session id"); }
-                    else foreach (var cid in channels) await SubscribeAsync(cid, sessionId).ConfigureAwait(false);
+                    else
+                    {
+                        int okCount = 0;
+                        foreach (var cid in channels)
+                            if (await SubscribeAsync(cid, sessionId).ConfigureAwait(false)) okCount++;
+                        if (okCount == 0 && channels.Count > 0)
+                        {
+                            // e.g. 403 missing proper authorization (app token instead of
+                            // broadcaster user token): don't spin reconnecting.
+                            Console.WriteLine("[channelpoints] all subscriptions rejected; backing off 60s (is COLONYCAST_TWITCH_USER_TOKEN set with channel:read:redemptions?)");
+                            try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "unauthorized", CancellationToken.None).ConfigureAwait(false); } catch { }
+                            return (60, (string?)null);
+                        }
+                    }
                     break;
                 }
                 case "session_keepalive":
@@ -192,13 +205,13 @@ public sealed class ChannelPointsEventSubClient
         }
     }
 
-    private async Task SubscribeAsync(string channelId, string sessionId)
+    private async Task<bool> SubscribeAsync(string channelId, string sessionId)
     {
         string? token = _userToken ?? await GetAppTokenAsync().ConfigureAwait(false);
         if (token == null)
         {
             Console.WriteLine("[channelpoints] no access token to create subscription");
-            return;
+            return false;
         }
         var body = JsonSerializer.Serialize(new
         {
@@ -214,9 +227,12 @@ public sealed class ChannelPointsEventSubClient
         using var resp = await Http.SendAsync(req).ConfigureAwait(false);
         string detail = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
         if (resp.IsSuccessStatusCode)
+        {
             Console.WriteLine($"[channelpoints] subscribed channel {channelId}");
-        else
-            Console.WriteLine($"[channelpoints] subscribe failed for {channelId}: {(int)resp.StatusCode} {detail[..Math.Min(300, detail.Length)]}");
+            return true;
+        }
+        Console.WriteLine($"[channelpoints] subscribe failed for {channelId}: {(int)resp.StatusCode} {detail[..Math.Min(300, detail.Length)]}");
+        return false;
     }
 
     private async Task<string?> GetAppTokenAsync()
