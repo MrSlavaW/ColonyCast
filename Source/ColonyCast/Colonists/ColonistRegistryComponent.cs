@@ -371,18 +371,60 @@ namespace ColonyCast
                             pct = (int)Math.Round(Mathf.Clamp01(lvl) * 100f)
                         });
                     }
+                    float bleedRate = p.health.hediffSet.BleedRateTotal;
+                    health.bleedingPct = (int)Math.Round(bleedRate * 100f);
+                    if (bleedRate > 0.001f)
+                    {
+                        int ticks = HealthUtility.TicksUntilDeathDueToBloodLoss(p);
+                        if (ticks < GenDate.TicksPerDay)
+                        {
+                            float hours = ticks / (float)GenDate.TicksPerHour;
+                            health.bleedTimeToDeath = hours < 1f ? "<1h" : Math.Round(hours, 1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "h";
+                        }
+                        else if (ticks < GenDate.TicksPerDay * 5)
+                        {
+                            float days = ticks / (float)GenDate.TicksPerDay;
+                            health.bleedTimeToDeath = Math.Round(days, 1).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + "d";
+                        }
+                        else
+                        {
+                            health.bleedTimeToDeath = "no danger";
+                        }
+                    }
                     foreach (var h in p.health.hediffSet.hediffs)
                     {
                         if (h.def == null) continue;
-                        if (h.def == HediffDefOf.BloodLoss)
-                            health.bleedingPct = (int)Math.Round(h.Severity * 100f);
-                        string label = h.LabelCap;
+                        string label = h.def == HediffDefOf.BloodLoss ? (string)h.def.LabelCap : h.LabelCap;
                         if (string.IsNullOrEmpty(label)) continue;
+                        string partLabel = h.Part?.LabelCap;
+                        if (!string.IsNullOrEmpty(partLabel))
+                        {
+                            if (partLabel.StartsWith("Right ")) partLabel = "R. " + partLabel.Substring(6);
+                            else if (partLabel.StartsWith("Left ")) partLabel = "L. " + partLabel.Substring(5);
+                        }
+                        string status = null;
+                        if (h.Bleeding) status = "Bleeding";
+                        else if (h.IsTended()) status = "Tended";
+                        else if (h is Hediff_MissingPart) status = "Missing";
+                        else if (h.def == HediffDefOf.BloodLoss && h.CurStage != null && !string.IsNullOrEmpty(h.CurStage.label))
+                            status = h.CurStage.label;
+                        else if (h.def.lethalSeverity > 0f && h.Severity > 0f)
+                            status = ((int)Math.Round(h.Severity * 100f)) + "%";
+                        string tip = null;
+                        try
+                        {
+                            tip = h.GetTooltip(p, false);
+                            if (!string.IsNullOrEmpty(tip))
+                                tip = System.Text.RegularExpressions.Regex.Replace(tip, "<[^>]+>", "").Trim();
+                        }
+                        catch { }
                         health.conditions.Add(new ProfileCondition
                         {
                             label = label,
-                            part = h.Part?.def?.label,
-                            severityPct = (int)Math.Round(h.Severity * 100f)
+                            part = partLabel,
+                            severityPct = (int)Math.Round(h.Severity * 100f),
+                            status = status,
+                            tooltip = tip
                         });
                     }
                 }

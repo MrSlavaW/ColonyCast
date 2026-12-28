@@ -11,6 +11,7 @@ namespace ColonyCast
     // Sections: Colonists (portrait grid like the colonist bar + side details)
     // and Settings (gear button, right of the tabs row). Status dot in the
     // header: grey=no key / orange=connecting / red=disconnected / green=connected.
+    [StaticConstructorOnStartup]
     public class ColonistTabWindow : MainTabWindow
     {
         private enum Section { Colonists, Settings }

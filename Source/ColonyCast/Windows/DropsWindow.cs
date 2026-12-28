@@ -11,6 +11,7 @@ namespace ColonyCast
     // instead of spawning at the colony. The streamer places each entry by
     // clicking a cell, refunds the buyer, converts it into colony silver, or
     // deletes it outright.
+    [StaticConstructorOnStartup]
     public class DropsWindow : Window
     {
         private Vector2 scroll = Vector2.zero;

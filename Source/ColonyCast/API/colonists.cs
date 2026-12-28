@@ -44,6 +44,7 @@ namespace ColonyCast
         public int painPct { get; set; }
         public int consciousnessPct { get; set; }
         public int bleedingPct { get; set; }
+        public string bleedTimeToDeath { get; set; }
         public List<ProfileCapacity> capacities { get; set; }
         public List<ProfileCondition> conditions { get; set; }
     }
@@ -60,6 +61,8 @@ namespace ColonyCast
         public string label { get; set; }
         public string part { get; set; }
         public int severityPct { get; set; }
+        public string status { get; set; }
+        public string tooltip { get; set; }
     }
 
     public class ColonistSyncRequest

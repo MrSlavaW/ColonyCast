@@ -1159,9 +1159,17 @@ window.ColonyCastUI = (function () {
         main.appendChild(none);
       } else if (cardTab === 'health') {
         if (profile.health) {
+          var painPct = profile.health.painPct || 0;
+          var painText = painPct <= 0 ? 'None'
+            : painPct < 15 ? 'Little'
+            : painPct < 40 ? 'Medium'
+            : painPct < 80 ? 'Severe'
+            : 'Extreme';
+          var bleedText = (profile.health.bleedingPct || 0) + '%/d';
+          if (profile.health.bleedTimeToDeath) bleedText += ' (' + profile.health.bleedTimeToDeath + ')';
           main.appendChild(pawnSection('Health', [
-            ['Pain', (profile.health.painPct || 0) + '%'],
-            ['Bleeding', (profile.health.bleedingPct || 0) + '%']
+            ['Pain', painText],
+            ['Bleeding', bleedText]
           ]));
           var capSec = pawnSection('Capacities', []);
           (profile.health.capacities || []).forEach(function (cap) {
@@ -1197,29 +1205,57 @@ window.ColonyCastUI = (function () {
             none2.className = 'muted';
             none2.textContent = 'None';
             condList.appendChild(none2);
+          } else {
+            var tbl = document.createElement('table');
+            tbl.className = 'cc-cond-table';
+            var thead = document.createElement('thead');
+            thead.innerHTML = '<tr><th>Part</th><th>Condition</th><th class="cc-cond-val-col">Status</th></tr>';
+            tbl.appendChild(thead);
+            var tbody = document.createElement('tbody');
+            conds.forEach(function (x) {
+              var tr = document.createElement('tr');
+              var tdPart = document.createElement('td');
+              tdPart.className = 'cc-cond-part';
+              var partTxt = x.part ? (x.part.charAt(0).toUpperCase() + x.part.slice(1)) : 'Whole body';
+              tdPart.textContent = partTxt;
+              tdPart.title = partTxt;
+              tr.appendChild(tdPart);
+
+              var condText = x.label || '';
+              var st = x.status || '';
+              var parenMatch = condText.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+              if (parenMatch) {
+                condText = parenMatch[1].trim();
+                if (!st) st = parenMatch[2].trim();
+              }
+
+              var tdLabel = document.createElement('td');
+              tdLabel.className = 'cc-cond-label';
+              tdLabel.textContent = condText;
+              tdLabel.title = x.tooltip || x.label || '';
+              tr.appendChild(tdLabel);
+
+              var tdVal = document.createElement('td');
+              tdVal.className = 'cc-cond-val';
+              if (st) {
+                var stSpan = document.createElement('span');
+                var stLow = st.toLowerCase();
+                stSpan.textContent = st.charAt(0).toUpperCase() + st.slice(1);
+                if (stLow === 'bleeding' || stLow === 'severe' || stLow === 'extreme') {
+                  stSpan.className = 'cc-cond-status-bleed';
+                } else if (stLow === 'tended') {
+                  stSpan.className = 'cc-cond-status-tended';
+                } else if (stLow === 'trivial' || stLow === 'minor' || stLow === 'moderate') {
+                  stSpan.className = 'cc-cond-status-warn';
+                }
+                tdVal.appendChild(stSpan);
+              }
+              tr.appendChild(tdVal);
+              tbody.appendChild(tr);
+            });
+            tbl.appendChild(tbody);
+            condList.appendChild(tbl);
           }
-          conds.forEach(function (x) {
-            var row = document.createElement('div');
-            row.className = 'cc-cond-row';
-            var lab = document.createElement('span');
-            lab.className = 'cc-cond-label';
-            lab.textContent = x.label + (x.part ? ' · ' + x.part : '');
-            lab.title = lab.textContent;
-            row.appendChild(lab);
-            var bar = document.createElement('div');
-            bar.className = 'cc-cond-bar';
-            var fill = document.createElement('i');
-            var sev = x.severityPct || 0;
-            fill.style.width = Math.min(100, Math.max(0, sev)) + '%';
-            fill.style.background = sev >= 50 ? '#c9554a' : sev >= 25 ? '#c9a13b' : '#8fa3bf';
-            bar.appendChild(fill);
-            row.appendChild(bar);
-            var pctEl = document.createElement('span');
-            pctEl.className = 'cc-cond-pct';
-            pctEl.textContent = sev + '%';
-            row.appendChild(pctEl);
-            condList.appendChild(row);
-          });
           condSec.appendChild(condList);
           main.appendChild(condSec);
         } else {
@@ -1365,6 +1401,10 @@ window.ColonyCastUI = (function () {
       lastData = data;
       if (data && data.sessionActive !== undefined) sessionActive = !!data.sessionActive;
       if (opts.onData) { try { opts.onData(data); } catch (e) {} }
+      var prevMain = opts.containerEl.querySelector('.cc-pawn-main');
+      var prevConds = opts.containerEl.querySelector('.cc-health-conds');
+      var savedMainScroll = prevMain ? prevMain.scrollTop : 0;
+      var savedCondsScroll = prevConds ? prevConds.scrollTop : 0;
       var root = opts.containerEl;
       var scroller = findScroller();
       var savedScrollTop = scroller ? scroller.scrollTop : 0;
@@ -1467,6 +1507,10 @@ window.ColonyCastUI = (function () {
         root.innerHTML = '<div class="muted">No colonists yet.</div>';
       }
       appendDetailCard(data);
+      var newMain = opts.containerEl.querySelector('.cc-pawn-main');
+      var newConds = opts.containerEl.querySelector('.cc-health-conds');
+      if (newMain && savedMainScroll) newMain.scrollTop = savedMainScroll;
+      if (newConds && savedCondsScroll) newConds.scrollTop = savedCondsScroll;
       tickCountdowns();
     }
 
@@ -1485,6 +1529,18 @@ window.ColonyCastUI = (function () {
 
     function load() {
       if (!ready()) return Promise.resolve();
+      if (selectedThingId) {
+        var curId = selectedThingId;
+        authFetch('/twitch/colonists/' + encodeURIComponent(curId) + '/profile')
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (p) {
+            if (p && selectedThingId === curId) {
+              profileCache[curId] = p;
+              if (lastData) render(lastData);
+            }
+          })
+          .catch(function () {});
+      }
       return authFetch('/twitch/colonists')
         .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
         .then(function (data) { render(data); })

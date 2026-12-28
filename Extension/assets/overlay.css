@@ -56,13 +56,13 @@ button { font-family: var(--cc-font); }
   right: calc(100% - 50px);
   bottom: 54px;
   width: 354px;
-  max-height: min(640px, calc(100vh - 130px));
+  height: min(640px, calc(100vh - 130px));
   margin-bottom: 0;
   z-index: 30;
 }
 .cc-pawn-wrap .cc-pawn-card {
-  max-height: min(640px, calc(100vh - 130px));
-  overflow: hidden; /* only the conditions list scrolls inside the health tab */
+  height: min(640px, calc(100vh - 130px));
+  overflow: hidden; /* inner .cc-pawn-main / .cc-health-conds handle scrolling */
   box-shadow: var(--cc-shadow);
 }
 @media (max-width: 900px) {
