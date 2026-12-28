@@ -6,10 +6,10 @@ using System.Text.Json;
 // Subscribes to channel.channel_points_custom_reward_redemption.add for every
 // known channel and feeds redemptions into the same persisted command queue
 // as the loyalty store (no silver charge; points are Twitch currency).
-// Auth: broadcaster user token (channel:read:redemptions) when provided via
-// COLONYCAST_TWITCH_USER_TOKEN, otherwise an app access token from client
-// credentials. Disabled (single log line) when neither is configured; the
-// rest of the server is unaffected.
+// Auth: per-channel broadcaster OAuth tokens (scope channel:read:redemptions)
+// obtained via /channelpoints/connect, stored in channel_tokens with
+// auto-refresh. COLONYCAST_TWITCH_USER_TOKEN env token remains as a dev
+// fallback. Channels without a token are skipped.
 
 public sealed class ChannelPointsEventSubClient
 {
@@ -21,8 +21,6 @@ public sealed class ChannelPointsEventSubClient
     private readonly string? _userToken;
     private readonly Action<string, object>? _publish;
     private readonly HashSet<string> _seenRedemptions = new();
-    private string? _appToken;
-    private DateTime _appTokenExpUtc = DateTime.MinValue;
     private bool _warnedNoChannels;
 
     public ChannelPointsEventSubClient(ServerStore store, string? clientId, string? clientSecret, string? userToken, Action<string, object>? publish)
@@ -50,12 +48,13 @@ public sealed class ChannelPointsEventSubClient
         {
             try
             {
-                var channels = _store.KnownChannelIds().Where(id => id.All(char.IsDigit)).ToList();
+                var channels = _store.KnownChannelIds().Where(id => id.All(char.IsDigit)
+                    && (_userToken != null || _store.GetChannelToken(id) != null)).ToList();
                 if (channels.Count == 0)
                 {
                     if (!_warnedNoChannels)
                     {
-                        Console.WriteLine("[channelpoints] no known channels yet; waiting for mod pairing before subscribing.");
+                        Console.WriteLine("[channelpoints] no channels with tokens yet; waiting for mod pairing + OAuth connect (/channelpoints/connect) before subscribing.");
                         _warnedNoChannels = true;
                     }
                     await Task.Delay(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -207,10 +206,10 @@ public sealed class ChannelPointsEventSubClient
 
     private async Task<bool> SubscribeAsync(string channelId, string sessionId)
     {
-        string? token = _userToken ?? await GetAppTokenAsync().ConfigureAwait(false);
+        string? token = await GetTokenForChannelAsync(channelId).ConfigureAwait(false);
         if (token == null)
         {
-            Console.WriteLine("[channelpoints] no access token to create subscription");
+            Console.WriteLine($"[channelpoints] no token for channel {channelId}; skipping subscription (connect via Live Config)");
             return false;
         }
         var body = JsonSerializer.Serialize(new
@@ -235,29 +234,45 @@ public sealed class ChannelPointsEventSubClient
         return false;
     }
 
-    private async Task<string?> GetAppTokenAsync()
+    // Token source priority: legacy global env token (dev only), else the
+    // per-channel DB token, refreshed via its refresh_token when near expiry.
+    private async Task<string?> GetTokenForChannelAsync(string channelId)
     {
-        lock (_lock)
+        if (_userToken != null) return _userToken;
+        var tok = _store.GetChannelToken(channelId);
+        if (tok == null) return null;
+        if (tok.ExpiresAtUtc > DateTime.UtcNow.AddMinutes(1)) return tok.AccessToken;
+        if (string.IsNullOrEmpty(tok.RefreshToken) || _clientId == null || _clientSecret == null) return tok.AccessToken;
+        try
         {
-            if (_appToken != null && _appTokenExpUtc > DateTime.UtcNow.AddMinutes(1)) return _appToken;
+            using var form = new FormUrlEncodedContent(new[]
+            {
+                new KeyValuePair<string, string>("client_id", _clientId),
+                new KeyValuePair<string, string>("client_secret", _clientSecret),
+                new KeyValuePair<string, string>("grant_type", "refresh_token"),
+                new KeyValuePair<string, string>("refresh_token", tok.RefreshToken)
+            });
+            using var resp = await Http.PostAsync("https://id.twitch.tv/oauth2/token", form).ConfigureAwait(false);
+            if (!resp.IsSuccessStatusCode)
+            {
+                Console.WriteLine($"[channelpoints] token refresh failed for {channelId}: {(int)resp.StatusCode}");
+                return tok.AccessToken;
+            }
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
+            var root = doc.RootElement;
+            string access = root.TryGetProperty("access_token", out var at) ? at.GetString() ?? "" : "";
+            if (string.IsNullOrEmpty(access)) return tok.AccessToken;
+            string refresh = root.TryGetProperty("refresh_token", out var rf) ? rf.GetString() ?? tok.RefreshToken : tok.RefreshToken;
+            string scope = root.TryGetProperty("scope", out var sc) ? string.Join(" ", sc.EnumerateArray().Select(x => x.GetString())) : tok.Scope;
+            int expiresIn = root.TryGetProperty("expires_in", out var ex) ? ex.GetInt32() : 3600;
+            _store.SaveChannelToken(channelId, access, refresh, scope, DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn)));
+            Console.WriteLine($"[channelpoints] refreshed token for {channelId}");
+            return access;
         }
-        if (_clientId == null || _clientSecret == null) return null;
-        using var form = new FormUrlEncodedContent(new[]
+        catch (Exception ex)
         {
-            new KeyValuePair<string, string>("client_id", _clientId),
-            new KeyValuePair<string, string>("client_secret", _clientSecret),
-            new KeyValuePair<string, string>("grant_type", "client_credentials")
-        });
-        using var resp = await Http.PostAsync("https://id.twitch.tv/oauth2/token", form).ConfigureAwait(false);
-        if (!resp.IsSuccessStatusCode) return null;
-        using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
-        if (!doc.RootElement.TryGetProperty("access_token", out var tok)) return null;
-        int expiresIn = doc.RootElement.TryGetProperty("expires_in", out var exp) ? exp.GetInt32() : 3600;
-        lock (_lock)
-        {
-            _appToken = tok.GetString();
-            _appTokenExpUtc = DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn));
-            return _appToken;
+            Console.WriteLine($"[channelpoints] token refresh error for {channelId}: {ex.Message}");
+            return tok.AccessToken;
         }
     }
 

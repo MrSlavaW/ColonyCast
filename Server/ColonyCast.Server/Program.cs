@@ -75,10 +75,10 @@ var store = new ServerStore(dbPath);
 // (COLONYCAST_TWITCH_APP_CLIENT_ID / _SECRET): Twitch rejects the extension
 // secret as an oauth2 client_secret ("invalid client secret", verified live),
 // so the extension pair only remains as a fallback.
-ServerStore.Identity = new TwitchIdentityResolver(
-    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_ID")
-        ?? Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID"),
-    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_SECRET") ?? extSecretB64);
+string? appClientId = Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_ID")
+    ?? Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID");
+string? appClientSecret = Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_SECRET") ?? extSecretB64;
+ServerStore.Identity = new TwitchIdentityResolver(appClientId, appClientSecret);
 
 // Twitch PubSub publisher (optional; needs client id + extension secret).
 // Owner id defaults to the target channel id, which is correct while the
@@ -88,13 +88,14 @@ var pubsub = new PubSubSender(
     Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_OWNER_ID"),
     extSecretB64);
 
-// Channel Points via EventSub websocket (optional; needs client id + either a
-// broadcaster user token with channel:read:redemptions scope or app credentials).
+// Channel Points via EventSub websocket. Per-channel broadcaster OAuth tokens
+// (scope channel:read:redemptions) are obtained via /channelpoints/connect and
+// stored in the DB (channel_tokens) with auto-refresh; the legacy global
+// COLONYCAST_TWITCH_USER_TOKEN env token still works as a dev fallback.
 var channelPoints = new ChannelPointsEventSubClient(
     store,
-    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_ID")
-        ?? Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_CLIENT_ID"),
-    Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_APP_CLIENT_SECRET") ?? extSecretB64,
+    appClientId,
+    appClientSecret,
     Environment.GetEnvironmentVariable("COLONYCAST_TWITCH_USER_TOKEN"),
     (cid, payload) => pubsub.Publish(cid, payload));
 _ = Task.Run(() => channelPoints.RunAsync());
@@ -302,7 +303,8 @@ app.MapGet("/twitch/channel-points/rewards", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     var ch = store.Channel(u.ChannelId);
-    return Results.Ok(new { eventsubEnabled = channelPoints.Enabled, rewards = ch.ListChannelPointRewards() });
+    bool connected = store.GetChannelToken(u.ChannelId) != null;
+    return Results.Ok(new { eventsubEnabled = channelPoints.Enabled, connected, rewards = ch.ListChannelPointRewards() });
 });
 
 app.MapPost("/twitch/channel-points/rewards", async (HttpRequest req) =>
@@ -324,6 +326,154 @@ app.MapDelete("/twitch/channel-points/rewards", (HttpRequest req) =>
     string tit = req.Query["title"].ToString();
     bool deleted = store.Channel(u.ChannelId).DeleteChannelPointReward(rid, tit);
     return Results.Ok(new { deleted, rewards = store.Channel(u.ChannelId).ListChannelPointRewards() });
+});
+
+// ---- Channel Points OAuth (per-channel broadcaster token) ------------------
+// Flow: Live Config (privileged) mints a signed link -> browser goes to Twitch
+// consent -> /channelpoints/callback exchanges the code, validates token
+// owner+scope, stores access/refresh in channel_tokens. Redirect URI must be
+// registered in the Twitch app settings (or override COLONYCAST_OAUTH_REDIRECT_URI).
+string ChannelPointsRedirectUri(HttpRequest req)
+{
+    string? ov = Environment.GetEnvironmentVariable("COLONYCAST_OAUTH_REDIRECT_URI");
+    if (!string.IsNullOrWhiteSpace(ov)) return ov;
+    string host = req.Host.Value ?? "localhost";
+    bool local = host.StartsWith("localhost", StringComparison.OrdinalIgnoreCase)
+        || host.StartsWith("127.", StringComparison.Ordinal);
+    return $"{(local ? req.Scheme : "https")}://{host}/channelpoints/callback";
+}
+
+string IssueOAuthState(string channelId)
+{
+    string header = B64Url("{\"alg\":\"HS256\",\"typ\":\"JWT\"}");
+    long exp = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds();
+    string payload = B64Url($"{{\"ch\":\"{channelId}\",\"nonce\":\"{Guid.NewGuid():N}\",\"exp\":{exp}}}");
+    using var hmac = new HMACSHA256(Encoding.UTF8.GetBytes(jwtKey));
+    return $"{header}.{payload}.{B64UrlBytes(hmac.ComputeHash(Encoding.UTF8.GetBytes($"{header}.{payload}")))}";
+}
+
+bool VerifyOAuthState(string state, out string? channelId)
+{
+    channelId = null;
+    if (!VerifyHs256Jwt(state, Encoding.UTF8.GetBytes(jwtKey), out var payload) || payload == null) return false;
+    using (payload)
+    {
+        var root = payload.RootElement;
+        if (!root.TryGetProperty("ch", out var ch)) return false;
+        channelId = ch.GetString();
+        return !string.IsNullOrEmpty(channelId);
+    }
+}
+
+static IResult OAuthPage(string title, string message, int status = 200)
+{
+    string html = $"<html><head><title>{title}</title><style>body{{font-family:sans-serif;background:#18181b;color:#efeff1;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}}div{{max-width:480px;text-align:center}}a{{color:#a970ff}}</style></head><body><div><h1>{title}</h1><p>{message}</p><p>You can close this tab.</p></div></body></html>";
+    return Results.Content(html, "text/html", Encoding.UTF8, status);
+}
+
+app.MapGet("/twitch/channelpoints/connect-link", (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(appClientId))
+        return Results.Json(new { error = "oauth_not_configured", message = "COLONYCAST_TWITCH_APP_CLIENT_ID not set on server." }, statusCode: 503);
+    string state = IssueOAuthState(u.ChannelId);
+    return Results.Ok(new { url = $"/channelpoints/connect?state={Uri.EscapeDataString(state)}" });
+});
+
+app.MapGet("/channelpoints/connect", (HttpRequest req) =>
+{
+    string state = req.Query["state"].ToString();
+    if (string.IsNullOrEmpty(state) || !VerifyOAuthState(state, out _))
+        return OAuthPage("ColonyCast", "This connect link is invalid or expired. Open Channel Points settings in the ColonyCast Live Config and try again.", 400);
+    if (string.IsNullOrWhiteSpace(appClientId))
+        return OAuthPage("ColonyCast", "Channel Points OAuth is not configured on this server.", 503);
+    string url = "https://id.twitch.tv/oauth2/authorize?response_type=code"
+        + "&client_id=" + Uri.EscapeDataString(appClientId)
+        + "&redirect_uri=" + Uri.EscapeDataString(ChannelPointsRedirectUri(req))
+        + "&scope=channel%3Aread%3Aredemptions"
+        + "&state=" + Uri.EscapeDataString(state);
+    return Results.Redirect(url);
+});
+
+app.MapGet("/channelpoints/callback", async (HttpRequest req) =>
+{
+    string? oauthError = req.Query["error"].ToString() is var e && !string.IsNullOrEmpty(e) ? e : null;
+    if (oauthError != null) return OAuthPage("ColonyCast", $"Twitch authorization was cancelled ({oauthError}).", 400);
+    string code = req.Query["code"].ToString();
+    string state = req.Query["state"].ToString();
+    if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state) || !VerifyOAuthState(state, out var channelId) || channelId == null)
+        return OAuthPage("ColonyCast", "Invalid or expired authorization state. Try again from the Live Config.", 400);
+    if (string.IsNullOrWhiteSpace(appClientId) || string.IsNullOrWhiteSpace(appClientSecret))
+        return OAuthPage("ColonyCast", "Channel Points OAuth is not configured on this server.", 503);
+
+    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+    using var form = new FormUrlEncodedContent(new[]
+    {
+        new KeyValuePair<string, string>("client_id", appClientId),
+        new KeyValuePair<string, string>("client_secret", appClientSecret),
+        new KeyValuePair<string, string>("code", code),
+        new KeyValuePair<string, string>("grant_type", "authorization_code"),
+        new KeyValuePair<string, string>("redirect_uri", ChannelPointsRedirectUri(req))
+    });
+    using var resp = await http.PostAsync("https://id.twitch.tv/oauth2/token", form);
+    string body = await resp.Content.ReadAsStringAsync();
+    if (!resp.IsSuccessStatusCode)
+    {
+        Console.WriteLine($"[channelpoints] token exchange failed: {(int)resp.StatusCode} {body[..Math.Min(300, body.Length)]}");
+        return OAuthPage("ColonyCast", "Twitch token exchange failed. Check the server redirect URI matches the one registered in your Twitch app settings.", 502);
+    }
+    using var doc = JsonDocument.Parse(body);
+    var root = doc.RootElement;
+    string access = root.GetProperty("access_token").GetString() ?? "";
+    string refresh = root.TryGetProperty("refresh_token", out var rf) ? rf.GetString() ?? "" : "";
+    string scope = root.TryGetProperty("scope", out var sc) ? string.Join(" ", sc.EnumerateArray().Select(x => x.GetString())) : "";
+    int expiresIn = root.TryGetProperty("expires_in", out var ex) ? ex.GetInt32() : 3600;
+    if (string.IsNullOrEmpty(access)) return OAuthPage("ColonyCast", "Twitch returned no access token.", 502);
+
+    // Validate owner + scope before storing.
+    using var vreq = new HttpRequestMessage(HttpMethod.Get, "https://id.twitch.tv/oauth2/validate");
+    vreq.Headers.Add("Authorization", "OAuth " + access);
+    using var vresp = await http.SendAsync(vreq);
+    if (vresp.IsSuccessStatusCode)
+    {
+        using var vdoc = JsonDocument.Parse(await vresp.Content.ReadAsStringAsync());
+        var vroot = vdoc.RootElement;
+        string owner = vroot.TryGetProperty("user_id", out var uid) ? uid.GetString() ?? "" : "";
+        var scopes = vroot.TryGetProperty("scopes", out var scs) ? scs.EnumerateArray().Select(x => x.GetString() ?? "").ToList() : new List<string>();
+        if (owner != channelId || !scopes.Contains("channel:read:redemptions"))
+        {
+            Console.WriteLine($"[channelpoints] token validation mismatch: owner={owner} expected={channelId} scopes={string.Join(",", scopes)}");
+            return OAuthPage("ColonyCast", "The authorized Twitch account does not match this channel (log in as the broadcaster and try again).", 400);
+        }
+    }
+
+    store.SaveChannelToken(channelId, access, refresh, scope, DateTime.UtcNow.AddSeconds(Math.Max(60, expiresIn)));
+    Console.WriteLine($"[channelpoints] channel {channelId} connected via OAuth");
+    return OAuthPage("ColonyCast Channel Points connected", "Redemptions will now be sent into the game. Map rewards to commands in the ColonyCast Live Config.");
+});
+
+app.MapPost("/twitch/channelpoints/disconnect", async (HttpRequest req) =>
+{
+    if (ExtClaims(req, out var u) is { } err) return err;
+    if (!IsPrivileged(u)) return Results.Json(new { error = "forbidden" }, statusCode: 403);
+    var tok = store.GetChannelToken(u.ChannelId);
+    bool deleted = store.DeleteChannelToken(u.ChannelId);
+    if (tok != null && !string.IsNullOrWhiteSpace(appClientId))
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            using var form = new FormUrlEncodedContent(new[]
+            {
+                new KeyValuePair<string, string>("client_id", appClientId),
+                new KeyValuePair<string, string>("token", tok.AccessToken)
+            });
+            await http.PostAsync("https://id.twitch.tv/oauth2/revoke", form);
+        }
+        catch (Exception ex) { Console.WriteLine($"[channelpoints] revoke failed: {ex.Message}"); }
+    }
+    return Results.Ok(new { disconnected = deleted });
 });
 
 app.MapGet("/twitch/polls/current", (HttpRequest req) =>
@@ -1633,6 +1783,48 @@ public sealed class ServerStore
         return ids.ToList();
     }
 
+    // ---- Per-channel broadcaster OAuth tokens (Channel Points) ---------------
+    public sealed record ChannelToken(string AccessToken, string RefreshToken, string Scope, DateTime ExpiresAtUtc);
+
+    public void SaveChannelToken(string channelId, string accessToken, string refreshToken, string scope, DateTime expiresAtUtc)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = """
+            INSERT INTO channel_tokens (channel_id, access_token, refresh_token, scope, expires_at_utc, updated_at_utc)
+            VALUES ($cid, $at, $rt, $scope, $exp, $now)
+            ON CONFLICT(channel_id) DO UPDATE SET access_token=$at, refresh_token=$rt, scope=$scope, expires_at_utc=$exp, updated_at_utc=$now
+            """;
+        cmd.Parameters.AddWithValue("$cid", channelId);
+        cmd.Parameters.AddWithValue("$at", accessToken);
+        cmd.Parameters.AddWithValue("$rt", refreshToken);
+        cmd.Parameters.AddWithValue("$scope", scope);
+        cmd.Parameters.AddWithValue("$exp", expiresAtUtc.ToString("o"));
+        cmd.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("o"));
+        cmd.ExecuteNonQuery();
+    }
+
+    public ChannelToken? GetChannelToken(string channelId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT access_token, refresh_token, scope, expires_at_utc FROM channel_tokens WHERE channel_id = $cid";
+        cmd.Parameters.AddWithValue("$cid", channelId);
+        using var r = cmd.ExecuteReader();
+        if (!r.Read()) return null;
+        DateTime.TryParse(r.GetString(3), out var exp);
+        return new ChannelToken(r.GetString(0), r.GetString(1), r.GetString(2), exp);
+    }
+
+    public bool DeleteChannelToken(string channelId)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM channel_tokens WHERE channel_id = $cid";
+        cmd.Parameters.AddWithValue("$cid", channelId);
+        return cmd.ExecuteNonQuery() > 0;
+    }
+
     public SqliteConnection Open()
     {
         var conn = new SqliteConnection($"Data Source={_dbPath}");
@@ -1744,6 +1936,12 @@ public sealed class ServerStore
                 channel_id TEXT NOT NULL, reward_id TEXT NOT NULL DEFAULT '', title TEXT NOT NULL DEFAULT '',
                 action_hash TEXT NOT NULL, amount INTEGER NOT NULL DEFAULT 1,
                 PRIMARY KEY (channel_id, reward_id, title)
+            );
+            CREATE TABLE IF NOT EXISTS channel_tokens (
+                channel_id TEXT PRIMARY KEY,
+                access_token TEXT NOT NULL, refresh_token TEXT NOT NULL DEFAULT '',
+                scope TEXT NOT NULL DEFAULT '', expires_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL
             );
             """;
         cmd.ExecuteNonQuery();

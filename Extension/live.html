@@ -74,6 +74,17 @@
     </p>
     <pre id="pollState">—</pre>
   </div>
+  <div class="card">
+    <strong>Channel Points</strong>
+    <p class="muted">Connect your Twitch account so viewer redemptions of your custom
+    rewards are sent into the game. Requires the Affiliate program and one reward
+    mapped to a command (ask the developer / use the API).</p>
+    <p id="cpStatus" class="muted">Checking status…</p>
+    <p>
+      <button type="button" id="cpConnectBtn">Connect Channel Points</button>
+      <button type="button" id="cpDisconnectBtn" disabled>Disconnect</button>
+    </p>
+  </div>
   <script src="assets/extension.js"></script>
   <script src="assets/cc-ui.js"></script>
   <script>
@@ -129,10 +140,46 @@
       closeBtn.addEventListener('click', function () { finishPoll('/close'); });
       cancelBtn.addEventListener('click', function () { finishPoll('/cancel'); });
 
+      var cpStatusEl = document.getElementById('cpStatus');
+      var cpConnectBtn = document.getElementById('cpConnectBtn');
+      var cpDisconnectBtn = document.getElementById('cpDisconnectBtn');
+
+      function refreshCpStatus() {
+        window.ColonyCast.authFetch('/twitch/channel-points/rewards')
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            cpStatusEl.textContent = d.connected
+              ? 'Connected — redemptions will be sent into the game.'
+              : 'Not connected yet.';
+            cpConnectBtn.disabled = !!d.connected;
+            cpDisconnectBtn.disabled = !d.connected;
+          })
+          .catch(function (err) { cpStatusEl.textContent = 'Status check failed: ' + err.message; });
+      }
+
+      cpConnectBtn.addEventListener('click', function () {
+        window.ColonyCast.authFetch('/twitch/channelpoints/connect-link')
+          .then(function (r) { return r.json(); })
+          .then(function (d) {
+            if (!d.url) throw new Error(d.message || d.error || 'no connect link');
+            var target = d.url.startsWith('http') ? d.url
+              : window.COLONYCAST_EBS_BASE + d.url;
+            window.open(target, '_blank');
+          })
+          .catch(function (err) { cpStatusEl.textContent = 'Connect failed: ' + err.message; });
+      });
+
+      cpDisconnectBtn.addEventListener('click', function () {
+        window.ColonyCast.authFetch('/twitch/channelpoints/disconnect', { method: 'POST' })
+          .then(function () { refreshCpStatus(); })
+          .catch(function (err) { cpStatusEl.textContent = 'Disconnect failed: ' + err.message; });
+      });
+
       var check = setInterval(function () {
         if (window.ColonyCast && window.ColonyCast.state.ready) {
           clearInterval(check);
           form.loadCommands();
+          refreshCpStatus();
         }
       }, 300);
       setTimeout(function () { clearInterval(check); }, 15000);
