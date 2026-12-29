@@ -126,6 +126,7 @@ namespace ColonyCast.Settings
 
             var updated = new CommandOptionList { commandOptions = changed };
             ColonyCastAPI.PostUpdatedCommandOptions(updated);
+            LoadedModManager.GetMod<ColonyCastMod>()?.WriteSettings();
 
             cachedCommandOptionList.commandOptions = commandOptions;
             CommandOptionListController.commandOptionList = cachedCommandOptionList;
