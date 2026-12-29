@@ -13,6 +13,7 @@
   var adminBtn = document.getElementById('adminBtn');
   var titleEl = document.getElementById('windowTitle');
   var headerBalance = document.getElementById('headerBalance');
+  var purchaseLimitInfo = document.getElementById('purchaseLimitInfo');
   var balanceEl = document.getElementById('storeBalance');
 
   function setBalanceDisplay(n) {
@@ -62,6 +63,7 @@
       : colonists ? 'Colonists'
       : admin ? 'Administration' : 'Silver Store';
     headerBalance.hidden = !storeTab;
+    if (purchaseLimitInfo) purchaseLimitInfo.hidden = !storeTab || !purchaseLimitInfo.textContent;
     if (storeTab) store.load();
     if (colonists) colonistsWidget.load();
     if (admin) {

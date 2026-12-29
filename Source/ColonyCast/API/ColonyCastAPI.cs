@@ -462,6 +462,8 @@ namespace ColonyCast
                 ColonyCastSettings.silverAwardPoints = config.silverAwardPoints;
                 ColonyCastSettings.purchaseLimit = config.purchaseLimit;
                 if (!string.IsNullOrEmpty(config.purchaseLimitMode)) ColonyCastSettings.purchaseLimitMode = config.purchaseLimitMode;
+                ColonyCastSettings.purchaseBaseLimit = config.purchaseBaseLimit;
+                if (!string.IsNullOrEmpty(config.purchaseStreamStartMode)) ColonyCastSettings.purchaseStreamStartMode = config.purchaseStreamStartMode;
             }
             else
             {
@@ -475,7 +477,7 @@ namespace ColonyCast
             {
                 using (var request = AuthedRequest(HttpMethod.Post, "loyalty/config"))
                 {
-                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints, purchaseLimit = ColonyCastSettings.purchaseLimit, purchaseLimitMode = ColonyCastSettings.purchaseLimitMode });
+                    request.Content = JsonBody(new Config { silverAwardPoints = ColonyCastSettings.silverAwardPoints, purchaseLimit = ColonyCastSettings.purchaseLimit, purchaseLimitMode = ColonyCastSettings.purchaseLimitMode, purchaseBaseLimit = ColonyCastSettings.purchaseBaseLimit, purchaseStreamStartMode = ColonyCastSettings.purchaseStreamStartMode });
                     return await SendAsync(request).ConfigureAwait(false);
                 }
             });

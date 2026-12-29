@@ -15,7 +15,10 @@
   <div id="ccWindow" class="window" hidden>
     <div class="window-header">
       <span id="windowTitle">Viewer Voting</span>
-      <span id="headerBalance" hidden></span>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <span id="purchaseLimitInfo" class="balance" style="color:#cbd5e1;display:inline-flex;align-items:center;" hidden></span>
+        <span id="headerBalance" hidden></span>
+      </div>
     </div>
 
     <section id="votesView" class="view">
@@ -39,7 +42,6 @@
         </button>
         <span id="storeBalance" class="balance"></span>
       </div>
-      <div id="purchaseLimitInfo" class="muted purchase-limit" hidden></div>
       <div id="storeFilterPanel" class="filter-panel" hidden>
         <div id="storeChips" class="cc-chips"></div>
         <label class="affordable-toggle"><input type="checkbox" id="storeAffordable" /> Affordable only</label>

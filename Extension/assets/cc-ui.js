@@ -271,6 +271,7 @@ window.ColonyCastUI = (function () {
     var activeCategory = null; // null = All
     var cooldownUntil = {};    // actionHash -> ts ms
     var qtyByHash = {};        // actionHash -> chosen quantity (survives re-renders)
+    var itemRefreshers = [];   // lightweight button refreshers for current DOM
     var QTY_MAX = 999;
 
     function getQty(hash) {
@@ -336,17 +337,25 @@ window.ColonyCastUI = (function () {
     // Per-stream purchase limit (0 = unlimited, server-enforced). Shown in the
     // host page via opts.limitEl only while the limit mode is enabled.
     var purchaseLimit = 0;
+    var purchaseLimitMode = 'items'; // 'items' | 'drop'
     var purchasesRemaining = null;
+    var LIMIT_ICON_ITEMS = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>';
+    var LIMIT_ICON_DROP = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-2px;margin-right:4px"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 21h14"/></svg>';
     function updateLimitInfo(data) {
       if (!data) return;
       if (data.purchaseLimit !== undefined) purchaseLimit = data.purchaseLimit || 0;
+      if (data.purchaseLimitMode !== undefined && data.purchaseLimitMode) purchaseLimitMode = data.purchaseLimitMode === 'drop' ? 'drop' : (data.purchaseLimitMode === 'off' ? 'off' : 'items');
       if (data.purchasesRemaining !== undefined) purchasesRemaining = data.purchasesRemaining;
       if (opts.limitEl) {
-        if (purchaseLimit > 0 && purchasesRemaining != null) {
-          opts.limitEl.textContent = 'Purchases left (10 min): ' + purchasesRemaining + ' / ' + purchaseLimit;
+        if (purchaseLimitMode !== 'off' && purchasesRemaining != null) {
+          var isDrop = purchaseLimitMode === 'drop';
+          var icon = isDrop ? LIMIT_ICON_DROP : LIMIT_ICON_ITEMS;
+          var label = isDrop ? 'drops' : 'items';
+          opts.limitEl.innerHTML = icon + '<span>' + purchasesRemaining + '</span>';
+          opts.limitEl.title = purchasesRemaining + ' ' + label + ' left' + (purchaseLimit > 0 ? ' (+' + purchaseLimit + ' / 10 min)' : '');
           opts.limitEl.hidden = false;
         } else {
-          opts.limitEl.textContent = '';
+          opts.limitEl.innerHTML = '';
           opts.limitEl.hidden = true;
         }
       }
@@ -413,6 +422,10 @@ window.ColonyCastUI = (function () {
       });
     }
 
+    function refreshAllButtons() {
+      for (var i = 0; i < itemRefreshers.length; i++) itemRefreshers[i]();
+    }
+
     function buy(item, amount, refreshBtn) {
       authFetch('/twitch/store/buy', {
         method: 'POST',
@@ -425,11 +438,15 @@ window.ColonyCastUI = (function () {
           balance = res.data.balance;
           updateLimitInfo(res.data);
           onBalance();
-          load();
+          var cdMs = (res.data && (res.data.cooldownMs || res.data.retryAfterMs)) || 3000;
+          cooldownUntil[item.actionHash] = Date.now() + cdMs;
+          refreshAllButtons();
+          setTimeout(function () { if (refreshBtn) refreshBtn(); }, cdMs + 50);
         } else if (res.status === 429) {
-          cooldownUntil[item.actionHash] = Date.now() + (res.data.retryAfterMs || 1000);
+          var retryMs = (res.data && res.data.retryAfterMs) || 1000;
+          cooldownUntil[item.actionHash] = Date.now() + retryMs;
           if (refreshBtn) refreshBtn();
-          setTimeout(function () { if (refreshBtn) refreshBtn(); }, (res.data.retryAfterMs || 1000) + 50);
+          setTimeout(function () { if (refreshBtn) refreshBtn(); }, retryMs + 50);
         } else {
           console.log('[ColonyCast] buy failed', res.status, res.data);
           load();
@@ -484,6 +501,7 @@ window.ColonyCastUI = (function () {
       card.appendChild(createQtyControl(item, function () { refreshBtn(); }, false));
       btn.addEventListener('click', function () { buy(item, getQty(item.actionHash), refreshBtn); });
       card.appendChild(btn);
+      itemRefreshers.push(refreshBtn);
       refreshBtn();
       return card;
     }
@@ -520,6 +538,7 @@ window.ColonyCastUI = (function () {
       row.appendChild(createQtyControl(item, function () { refreshBtn(); }, true));
       btn.addEventListener('click', function () { buy(item, getQty(item.actionHash), refreshBtn); });
       row.appendChild(btn);
+      itemRefreshers.push(refreshBtn);
       refreshBtn();
       return row;
     }
@@ -533,6 +552,7 @@ window.ColonyCastUI = (function () {
       }
       favHashes = loadFavouriteHashes();
       var items = visibleItems();
+      itemRefreshers = [];
       opts.groupsEl.innerHTML = '';
       if (opts.mode === 'grid') {
         var byCat = {};
@@ -594,7 +614,11 @@ window.ColonyCastUI = (function () {
           balance = data.balance;
           updateLimitInfo(data);
           onBalance();
-          render();
+          if (opts.affordableEl && opts.affordableEl.checked) {
+            render();
+          } else {
+            refreshAllButtons();
+          }
         })
         .catch(function () { /* keep last known balance */ });
     }

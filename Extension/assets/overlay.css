@@ -23,6 +23,7 @@ button { font-family: var(--cc-font); }
 }
 .toggle-btn:hover { transform: translateY(-1px); border-color: var(--cc-accent); }
 
+.window, .window * { box-sizing: border-box; }
 .window {
   width: min(560px, calc(100vw - 24px));
   max-height: min(640px, calc(100vh - 130px));
@@ -42,7 +43,7 @@ button { font-family: var(--cc-font); }
 }
 .balance { color: var(--cc-gold); font-weight: 700; font-size: 14px; }
 
-.view { padding: 12px 14px; overflow-y: auto; min-height: 190px; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
+.view { padding: 12px 14px; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; min-height: 190px; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
 
 /* Character card + detached switch strip slide out left of the overlay window.
    Absolutely positioned against .cc-anchor (the window's fixed ancestor):
@@ -53,7 +54,7 @@ button { font-family: var(--cc-font); }
   position: absolute;
   /* Card sits 8px from the window's left edge (same gap as card->strip);
      the detached strip (50px) overlaps the window edge above it. */
-  right: calc(100% - 50px);
+  right: calc(100% + 8px);
   bottom: 54px;
   width: 354px;
   height: min(640px, calc(100vh - 130px));
@@ -180,7 +181,7 @@ button { font-family: var(--cc-font); }
   border: 1px solid var(--cc-border); border-radius: var(--cc-radius-sm); padding: 9px 11px; font-size: 14px;
 }
 .store-toolbar input:focus { outline: 2px solid var(--cc-accent-dim); border-color: var(--cc-accent); }
-.store-groups { overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
+.store-groups { overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
 .store-groups::-webkit-scrollbar { width: 8px; }
 .store-groups::-webkit-scrollbar-thumb { background: #3a4a63; border-radius: 4px; }
 
@@ -188,10 +189,10 @@ button { font-family: var(--cc-font); }
   font-size: 13px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase;
   color: var(--cc-muted); margin: 16px 0 8px;
 }
-.store-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
+.store-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; max-width: 100%; }
 .cc-chips { max-height: 98px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #3a4a63 transparent; }
 .item-card {
-  position: relative;
+  position: relative; min-width: 0; contain: layout style;
   background: var(--cc-panel-2); border: 1px solid var(--cc-border-soft);
   border-radius: var(--cc-radius); padding: 10px; text-align: center;
   transition: border-color .12s ease, transform .12s ease;

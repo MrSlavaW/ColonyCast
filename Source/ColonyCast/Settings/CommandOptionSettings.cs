@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
+using RimWorld;
 using UnityEngine;
 using Verse;
 
@@ -9,521 +9,452 @@ namespace ColonyCast.Settings
 {
     class CommandOptionSettings : Window
     {
-        private static readonly string CONFIG_PATH = Path.Combine(GenFilePaths.ConfigFolderPath, "ColonyCast");
+        private const float RowHeight = 32f;
 
         private Vector2 scrollPosition = Vector2.zero;
-        private CommandOptionList cachedCommandOptionList = new CommandOptionList();
+        private Vector2 chipScroll = Vector2.zero;
+        private CommandOptionList cachedCommandOptionList;
         private List<CommandOption> commandOptions = new List<CommandOption>();
         private List<CommandOption> filteredRows = new List<CommandOption>();
         private List<string> actionCategories = new List<string>();
+        private Dictionary<string, IAction> actionCache = new Dictionary<string, IAction>();
+        private Dictionary<string, ThingDef> thingDefByName = new Dictionary<string, ThingDef>(StringComparer.OrdinalIgnoreCase);
+
+        private string searchQuery = "";
+        private string lastSearchQuery = null;
+        private string currentCategory = "All";
+        private string lastCategory = null;
+        private string sortBy = "Name";
+        private bool sortAsc = true;
+
+        // Per-row numeric buffers (keyed by actionHash)
+        private Dictionary<string, string> priceBuffers = new Dictionary<string, string>();
+        private Dictionary<string, string> localCdBuffers = new Dictionary<string, string>();
+        private Dictionary<string, string> globalCdBuffers = new Dictionary<string, string>();
+
+        // Bulk edit state
+        private int bulkPrice = 100;
+        private string bulkPriceBuf = "100";
+        private int bulkLocalCdSec = 0;
+        private string bulkLocalCdBuf = "0";
+        private int bulkGlobalCdSec = 0;
+        private string bulkGlobalCdBuf = "0";
+
+        private bool saved = false;
+
+        public override Vector2 InitialSize => new Vector2(1020f, 700f);
 
         public CommandOptionSettings()
         {
-            this.doCloseButton = true;
+            doCloseX = true;
+            doCloseButton = false;
+            forcePause = true;
+            absorbInputAroundWindow = true;
 
-            // Create a copy of the global CommandOptionList
-            this.cachedCommandOptionList = (CommandOptionList)CommandOptionListController.commandOptionList.Clone();
-            this.commandOptions = cachedCommandOptionList.commandOptions.Select(item => (CommandOption)item.Clone()).ToList();
-            this.actionCategories = commandOptions.Select(category => category.Action().Category).Distinct().Prepend("All").ToList();
-            this.filteredRows = FilteredRows();
+            var src = CommandOptionListController.commandOptionList;
+            cachedCommandOptionList = src != null ? (CommandOptionList)src.Clone() : new CommandOptionList();
+            commandOptions = new List<CommandOption>();
 
-            // Sort the actions
-            this.SortFilteredRows(true);
+            if (cachedCommandOptionList.commandOptions != null)
+            {
+                foreach (var opt in cachedCommandOptionList.commandOptions)
+                {
+                    if (opt == null || string.IsNullOrEmpty(opt.actionHash)) continue;
+                    var action = opt.Action();
+                    if (action == null) continue; // skip stale hashes from removed mods
+                    var clone = (CommandOption)opt.Clone();
+                    commandOptions.Add(clone);
+                    actionCache[clone.actionHash] = action;
+                }
+            }
+
+            actionCategories = commandOptions
+                .Select(o => actionCache[o.actionHash].Category ?? "Other")
+                .Distinct()
+                .OrderBy(c => c)
+                .Prepend("All")
+                .ToList();
+
+            foreach (var def in DefDatabase<ThingDef>.AllDefsListForReading)
+            {
+                if (!string.IsNullOrEmpty(def.defName) && !thingDefByName.ContainsKey(def.defName))
+                    thingDefByName[def.defName] = def;
+                if (!string.IsNullOrEmpty(def.label) && !thingDefByName.ContainsKey(def.label))
+                    thingDefByName[def.label] = def;
+            }
+
+            UpdateFilteredRows(true);
         }
 
         public override void Close(bool doCloseSound = true)
         {
+            if (!saved) SaveChanges();
             base.Close(doCloseSound);
+        }
 
-            // Check each CommandOption if it's been modified, add modified options to new CommandOptionList object
+        private void SaveChanges()
+        {
+            saved = true;
+            var current = CommandOptionListController.commandOptionList;
+            if (current?.commandOptions == null) return;
 
-            CommandOptionList updatedCommandOptions = new CommandOptionList();
-
-            updatedCommandOptions.commandOptions = commandOptions.Where(
-                commandOption =>
-                // has price changed
-                commandOption.costSilverStore != CommandOptionListController.commandOptionList.commandOptions.Where(option => commandOption.actionHash == option.actionHash).First().costSilverStore ||
-                // have cooldowns changed
-                commandOption.localCooldownMs != CommandOptionListController.commandOptionList.commandOptions.Where(option => commandOption.actionHash == option.actionHash).First().localCooldownMs ||
-                commandOption.globalCooldownMs != CommandOptionListController.commandOptionList.commandOptions.Where(option => commandOption.actionHash == option.actionHash).First().globalCooldownMs
-              )
-              .ToList();
-
-            if (updatedCommandOptions.commandOptions.Count <= 0)
+            var origByHash = new Dictionary<string, CommandOption>();
+            foreach (var o in current.commandOptions)
             {
-                return;
+                if (o != null && !string.IsNullOrEmpty(o.actionHash))
+                    origByHash[o.actionHash] = o;
             }
 
-            ColonyCastAPI.PostUpdatedCommandOptions(updatedCommandOptions);
+            var changed = new List<CommandOption>();
+            foreach (var opt in commandOptions)
+            {
+                if (!origByHash.TryGetValue(opt.actionHash, out var orig))
+                {
+                    changed.Add(opt);
+                    continue;
+                }
+                if (opt.costSilverStore != orig.costSilverStore ||
+                    opt.localCooldownMs != orig.localCooldownMs ||
+                    opt.globalCooldownMs != orig.globalCooldownMs ||
+                    opt.storeEnabled != orig.storeEnabled)
+                {
+                    changed.Add(opt);
+                }
+            }
 
-            // Update the global CommandOptionList with the modified CommandOptionList
-            this.cachedCommandOptionList.commandOptions = this.commandOptions;
-            CommandOptionListController.commandOptionList = this.cachedCommandOptionList;
+            if (changed.Count == 0) return;
+
+            var updated = new CommandOptionList { commandOptions = changed };
+            ColonyCastAPI.PostUpdatedCommandOptions(updated);
+
+            cachedCommandOptionList.commandOptions = commandOptions;
+            CommandOptionListController.commandOptionList = cachedCommandOptionList;
         }
 
         public override void DoWindowContents(Rect inRect)
         {
-            // Update Rows in Case any filters were applied
-            UpdateFilteredRows();
+            UpdateFilteredRows(false);
 
-            // Header Section
-            GUI.BeginGroup(inRect);
-            Rect rect2 = new Rect(inRect.width - 590f, 0f, 590f, 58f);
-            GameFont old = Text.Font;
+            float y = 0f;
+
+            // Header
             Text.Font = GameFont.Medium;
-            Widgets.Label(rect2, "<b>Loyalty Store</b> Settings");
-            Text.Font = old;
-
-            // Draw search and sort filters
-            Rect filterRow = new Rect(0f, 40f, inRect.width, 30f);
-            DrawFiltersRow(filterRow);
-
-            // Draw tab row
-            Rect tabRow = new Rect(80f, 80f, inRect.width, 30f);
-            DrawTabsRow(tabRow);
-
-            // Draw column header row
-            Rect headerRow = new Rect(0f, 180f, inRect.width, 30f);
-            DrawHeaderRow(headerRow);
-
-            // Check if sort/filters/search should be used
-
-            // Draw main list of items
-            Rect mainRect = new Rect(0f, 198f, inRect.width, inRect.height - 58f - 38f - 20f - 120f);
-            this.FillMainRect(mainRect);
-
-            GUI.EndGroup();
-        }
-
-        private void UpdateFilteredRows(bool force = false)
-        {
-            if (searchQuery != lastSearchQuery || currentCategory != lastCategory || force)
+            Widgets.Label(new Rect(0f, y, 420f, 30f), "<b>Loyalty Store</b> — Items");
+            Text.Font = GameFont.Small;
+            Widgets.Label(new Rect(420f, y + 6f, 260f, 24f), $"Showing {filteredRows.Count} / {commandOptions.Count}");
+            if (Widgets.ButtonText(new Rect(inRect.width - 280f, y, 130f, 28f), "Revert changes"))
             {
-                filteredRows = FilteredRows();
-                SortFilteredRows(true);
-
-                lastSearchQuery = searchQuery;
-                lastCategory = currentCategory;
+                ReloadFromController();
+                return;
             }
-        }
-
-        private void SortFilteredRows(bool force = false)
-        {
-            if (sortMethod != lastSortMethod || force)
+            if (Widgets.ButtonText(new Rect(inRect.width - 140f, y, 140f, 28f), "Save & Close"))
             {
-                switch (sortMethod)
-                {
-                    case SortMethod.Name:
-                        filteredRows = filteredRows.OrderBy(commandOption => commandOption.Action().Name).ToList();
-                        break;
-                    case SortMethod.Cost:
-                        filteredRows = filteredRows.OrderBy(commandOption => commandOption.costSilverStore).ToList();
-                        break;
-                    case SortMethod.LocalCooldown:
-                        filteredRows = filteredRows.OrderBy(commandOption => commandOption.localCooldownMs).ToList();
-                        break;
-                    case SortMethod.GlobalCooldown:
-                        filteredRows = filteredRows.OrderBy(commandOption => commandOption.globalCooldownMs).ToList();
-                        break;
-                }
-
-                lastSortMethod = sortMethod;
+                SaveChanges();
+                Close(true);
+                return;
             }
+            y += 36f;
 
-            if (sortOrder == SortOrder.Descending)
-            {
-                filteredRows.Reverse();
-            }
-        }
-
-        private void ReverseSortOrder()
-        {
-            filteredRows.Reverse();
-        }
-
-        private void ExposeData()
-        {
-            Scribe_Collections.Look(ref commandOptions, "ItemConfigData");
-        }
-
-        private void DrawFiltersRow(Rect rect)
-        {
-            Rect searchBar = new Rect(-70f, rect.y, 400f, rect.height);
-            searchQuery = Widgets.TextEntryLabeled(searchBar, "Search: ", searchQuery);
-
-            Rect clearSearch = new Rect(searchBar);
-            clearSearch.x += clearSearch.width + 10f;
-            clearSearch.width = 40f;
-
-            if (Widgets.ButtonText(clearSearch, "X", false))
+            // Search row
+            Widgets.Label(new Rect(0f, y + 4f, 60f, 24f), "Search:");
+            searchQuery = Widgets.TextField(new Rect(62f, y, 320f, 26f), searchQuery ?? "");
+            if (Widgets.ButtonText(new Rect(390f, y, 60f, 26f), "Clear"))
             {
                 searchQuery = "";
             }
+            y += 34f;
 
-            Rect sortMethodButton = new Rect(rect.x + rect.width - 240f, rect.y, 200f, rect.height);
-
-            if (Widgets.ButtonText(sortMethodButton, "Sort By " + sortMethod.ToString()))
-            {  
-                int sortMethodIndex = 0;
-                if ((int)sortMethod != 3)
+            // Category chips wrapped into multiple rows (no horizontal clipping)
+            float cx = 0f;
+            float cy = y;
+            float chipH = 24f;
+            float chipGap = 4f;
+            foreach (var cat in actionCategories)
+            {
+                float cw = Math.Max(60f, Text.CalcSize(cat).x + 20f);
+                if (cx > 0f && cx + cw > inRect.width)
                 {
-                    sortMethodIndex = (int)sortMethod + 1;
+                    cx = 0f;
+                    cy += chipH + chipGap;
                 }
-
-                sortMethod = (SortMethod)Enum.Parse(typeof(SortMethod), sortMethodIndex.ToString());
-
-                SortFilteredRows();
-            }
-
-            Rect loadButton = new Rect(sortMethodButton.x - 100f, rect.y, 100f, rect.height);
-
-            if (Widgets.ButtonText(loadButton, "Import Settings"))
-            {
-                if (!Directory.Exists(CONFIG_PATH))
+                var btnRect = new Rect(cx, cy, cw, chipH);
+                bool active = cat == currentCategory;
+                var prevColor = GUI.color;
+                if (active) GUI.color = new Color(0.4f, 0.9f, 0.5f);
+                if (Widgets.ButtonText(btnRect, cat))
                 {
-                    Directory.CreateDirectory(CONFIG_PATH);
+                    currentCategory = cat;
+                    scrollPosition = Vector2.zero;
                 }
+                GUI.color = prevColor;
+                cx += cw + chipGap;
+            }
+            y = cy + chipH + 8f;
 
-                var floatMenuOptions = Directory.GetFiles(CONFIG_PATH)
-                    .Select((filePath) => {
-                        string fileName = Path.GetFileNameWithoutExtension(filePath);
-                        void okCallback()
-                        {
-                            Scribe.loader.InitLoading(filePath);
-                            Scribe.EnterNode("ModOptions");
-                            ExposeData();
-                            Scribe.loader.FinalizeLoading();
-                            UpdateFilteredRows(true);
-                        }
-                        return new FloatMenuOption(fileName, () => {
-                            Verse.Log.Message("Clicked on: " + fileName);
-                            Dialog_MessageBox confirmation = new Dialog_MessageBox("Are you sure you want to load " + fileName + "?", "OK",
-                            okCallback,
-                            "Cancel", null, null, true, okCallback,
-                            null);
-                            Find.WindowStack.Add(confirmation);
-                        });
-                    })
-                    .ToList();
+            // Column coordinates shared by bulk row, header row, and virtualized rows
+            float colOn = 2f;
+            float colIcon = 30f;
+            float colName = 62f;
+            float colCat = 370f;
+            float colPrice = 540f;
+            float colLocal = 680f;
+            float colGlobal = 820f;
 
-                Find.WindowStack.Add(new FloatMenu(floatMenuOptions));
+            // Bulk actions bar aligned directly above columns
+            Widgets.DrawBoxSolid(new Rect(0f, y, inRect.width, 34f), new Color(1f, 1f, 1f, 0.05f));
+            Widgets.Label(new Rect(6f, y + 7f, 66f, 22f), "Bulk:");
+            if (Widgets.ButtonText(new Rect(72f, y + 5f, 78f, 24f), "Enable all"))
+            {
+                foreach (var o in filteredRows) o.storeEnabled = true;
+            }
+            if (Widgets.ButtonText(new Rect(154f, y + 5f, 82f, 24f), "Disable all"))
+            {
+                foreach (var o in filteredRows) o.storeEnabled = false;
             }
 
-            Rect saveButton = new Rect(loadButton.x - 100f, rect.y, 100f, rect.height);
-
-            if (Widgets.ButtonText(saveButton, "Export Settings"))
+            Widgets.TextFieldNumeric(new Rect(colPrice, y + 5f, 64f, 24f), ref bulkPrice, ref bulkPriceBuf, 0);
+            if (Widgets.ButtonText(new Rect(colPrice + 68f, y + 5f, 44f, 24f), "Set"))
             {
-                Find.WindowStack.Add(new Dialog_Save_ModOptions(commandOptions));
-            }
-
-            Rect sortOrderbutton = new Rect(sortMethodButton.x + sortMethodButton.width, rect.y, 40f, rect.height);
-
-            string arrow = sortOrder == SortOrder.Ascending ? "↑" : "↓";
-
-            if (Widgets.ButtonText(sortOrderbutton, arrow))
-            {
-                if (sortOrder == SortOrder.Ascending)
+                foreach (var o in filteredRows)
                 {
-                    sortOrder = SortOrder.Descending;
+                    o.costSilverStore = bulkPrice;
+                    priceBuffers[o.actionHash] = bulkPrice.ToString();
+                }
+            }
+
+            Widgets.TextFieldNumeric(new Rect(colLocal, y + 5f, 54f, 24f), ref bulkLocalCdSec, ref bulkLocalCdBuf, 0);
+            if (Widgets.ButtonText(new Rect(colLocal + 58f, y + 5f, 44f, 24f), "Set"))
+            {
+                foreach (var o in filteredRows)
+                {
+                    o.localCooldownMs = bulkLocalCdSec * 1000;
+                    localCdBuffers[o.actionHash] = bulkLocalCdSec.ToString();
+                }
+            }
+
+            Widgets.TextFieldNumeric(new Rect(colGlobal, y + 5f, 54f, 24f), ref bulkGlobalCdSec, ref bulkGlobalCdBuf, 0);
+            if (Widgets.ButtonText(new Rect(colGlobal + 58f, y + 5f, 44f, 24f), "Set"))
+            {
+                foreach (var o in filteredRows)
+                {
+                    o.globalCooldownMs = bulkGlobalCdSec * 1000;
+                    globalCdBuffers[o.actionHash] = bulkGlobalCdSec.ToString();
+                }
+            }
+            y += 42f;
+
+            // Column headers (clickable for sorting)
+            Widgets.Label(new Rect(colOn, y + 2f, 28f, 22f), "On");
+
+            DrawSortHeader(new Rect(colName, y, 310f, 24f), "Name", "Name");
+            DrawSortHeader(new Rect(colCat, y, 170f, 24f), "Category", "Category");
+            DrawSortHeader(new Rect(colPrice, y, 120f, 24f), "Price (Silver)", "Price");
+            DrawSortHeader(new Rect(colLocal, y, 120f, 24f), "Local CD (s)", "LocalCD");
+            DrawSortHeader(new Rect(colGlobal, y, 120f, 24f), "Global CD (s)", "GlobalCD");
+            y += 26f;
+            Widgets.DrawLineHorizontal(0f, y, inRect.width);
+            y += 4f;
+
+            // Virtualized list
+            Rect listOuter = new Rect(0f, y, inRect.width, inRect.height - y);
+            float totalH = filteredRows.Count * RowHeight;
+            Rect listView = new Rect(0f, 0f, listOuter.width - 20f, Math.Max(listOuter.height, totalH));
+
+            Widgets.BeginScrollView(listOuter, ref scrollPosition, listView);
+            int firstIdx = Math.Max(0, (int)(scrollPosition.y / RowHeight) - 1);
+            int lastIdx = Math.Min(filteredRows.Count - 1, (int)((scrollPosition.y + listOuter.height) / RowHeight) + 1);
+
+            for (int i = firstIdx; i <= lastIdx; i++)
+            {
+                var opt = filteredRows[i];
+                var action = actionCache[opt.actionHash];
+                float ry = i * RowHeight;
+                Rect rowRect = new Rect(0f, ry, listView.width, RowHeight);
+
+                if (i % 2 == 1) Widgets.DrawLightHighlight(rowRect);
+                if (Mouse.IsOver(rowRect)) Widgets.DrawHighlight(rowRect);
+
+                // Enable/disable checkbox
+                bool enabled = opt.storeEnabled;
+                Widgets.Checkbox(new Vector2(colOn + 2f, ry + 4f), ref enabled, 22f);
+                opt.storeEnabled = enabled;
+
+                // Icon (ThingDef only for item-like categories; never match fog/gas defs onto events/conditions)
+                Rect iconRect = new Rect(colIcon + 2f, ry + 4f, 24f, 24f);
+                bool isEventLike = action.Category == "Event" || action.Category == "Mental Break"
+                    || action.Category == "Game Condition" || action.Category == "Colonists"
+                    || action.Category == "Colonist State" || action.Category == "Health effect";
+                if (!isEventLike && !string.IsNullOrEmpty(action.Name) && thingDefByName.TryGetValue(action.Name, out var thingDef))
+                {
+                    GUI.BeginClip(iconRect);
+                    Widgets.DefIcon(new Rect(0f, 0f, iconRect.width, iconRect.height), thingDef);
+                    GUI.EndClip();
                 }
                 else
                 {
-                    sortOrder = SortOrder.Ascending;
+                    DrawCategoryBadge(iconRect, action.Category);
                 }
 
-                ReverseSortOrder();
-            }
-        }
+                // Name & Category
+                GUI.color = enabled ? Color.white : new Color(0.6f, 0.6f, 0.6f);
+                Widgets.Label(new Rect(colName, ry + 6f, 300f, 22f), action.Name ?? opt.actionHash);
+                GUI.color = new Color(0.75f, 0.78f, 0.85f);
+                Widgets.Label(new Rect(colCat, ry + 6f, 170f, 22f), action.Category ?? "Other");
+                GUI.color = Color.white;
 
-        private void DrawTabsRow(Rect rect)
-        {
-            float startingXValue = rect.x;
-            Rect button = new Rect(rect.x, rect.y, 120f, rect.height);
-
-            foreach (string itemCategory in this.actionCategories)
-            {
-                if (rect.width - 50 < button.x + button.width)
+                // Price
+                int price = opt.costSilverStore;
+                if (!priceBuffers.TryGetValue(opt.actionHash, out var pBuf))
                 {
-                    button.y += button.height;
-                    button.x = startingXValue;
+                    pBuf = price.ToString();
+                    priceBuffers[opt.actionHash] = pBuf;
                 }
+                Widgets.TextFieldNumeric(new Rect(colPrice, ry + 4f, 100f, 24f), ref price, ref pBuf, 0);
+                opt.costSilverStore = price;
+                priceBuffers[opt.actionHash] = pBuf;
 
-                if (currentCategory != itemCategory)
+                // Local CD (seconds)
+                int lCd = opt.localCooldownMs / 1000;
+                if (!localCdBuffers.TryGetValue(opt.actionHash, out var lBuf))
                 {
-                    if (Widgets.ButtonText(button, itemCategory))
-                    {
-                        currentCategory = itemCategory;
-                    }
+                    lBuf = lCd.ToString();
+                    localCdBuffers[opt.actionHash] = lBuf;
                 }
-                else
+                Widgets.TextFieldNumeric(new Rect(colLocal, ry + 4f, 90f, 24f), ref lCd, ref lBuf, 0);
+                opt.localCooldownMs = lCd * 1000;
+                localCdBuffers[opt.actionHash] = lBuf;
+
+                // Global CD (seconds)
+                int gCd = opt.globalCooldownMs / 1000;
+                if (!globalCdBuffers.TryGetValue(opt.actionHash, out var gBuf))
                 {
-                    Widgets.ButtonText(button, $"<color=yellow>{itemCategory}</color>", true, false, Verse.ColorLibrary.DarkRed, true);
+                    gBuf = gCd.ToString();
+                    globalCdBuffers[opt.actionHash] = gBuf;
                 }
-
-                button.x += button.width;
-            }
-        }
-
-        private void DrawHeaderRow(Rect rect)
-        {
-            Rect eventLabel = new Rect(80f, rect.y, 100f, rect.height);
-            Widgets.Label(eventLabel, "<b>Events</b>");
-
-            Rect silverCostLabel = new Rect(rect.width - 580f, rect.y, 75f, rect.height);
-            Widgets.Label(silverCostLabel, "<b>Silver Cost</b>");
-
-            Rect localCooldownLabel = new Rect(silverCostLabel);
-            localCooldownLabel.x += localCooldownLabel.width + 75f;
-            localCooldownLabel.width = 200f;
-            Widgets.Label(localCooldownLabel, "<b>Local Cooldown(s)</b>");
-
-            Rect globalCooldownLabel = new Rect(localCooldownLabel);
-            globalCooldownLabel.x += 175f;
-            Widgets.Label(globalCooldownLabel, "<b>Global Cooldown(s)</b>");
-        }
-
-        private void FillMainRect(Rect mainRect)
-        {
-            // Make Scrolling Menu
-            Text.Font = GameFont.Small;
-            float height = 6f + (float)filteredRows.Count * 30f;
-            Rect viewRect = new Rect(0f, 0f, mainRect.width - 16f, height);
-            Widgets.BeginScrollView(mainRect, ref this.scrollPosition, viewRect, true);
-
-            float num = 6f;
-            float num2 = this.scrollPosition.y - 30f;
-            float num3 = this.scrollPosition.y + mainRect.height;
-
-            // Draw a row for every entry
-            int index = 0;
-
-            for (int i = 0; i < filteredRows.Count; i++)
-            {
-                if (num > num2 && num < num3)
-                {
-                    Rect rect = new Rect(0f, num, viewRect.width, 30f);
-                    DrawItemRow(rect, filteredRows[i], index);  
-                }
-
-                num += 30f;
-                index++;
+                Widgets.TextFieldNumeric(new Rect(colGlobal, ry + 4f, 90f, 24f), ref gCd, ref gBuf, 0);
+                opt.globalCooldownMs = gCd * 1000;
+                globalCdBuffers[opt.actionHash] = gBuf;
             }
             Widgets.EndScrollView();
         }
 
-        private List<CommandOption> FilteredRows()
+        private void ReloadFromController()
         {
-            List<CommandOption> filteredRows = new List<CommandOption>();
-
-            foreach (CommandOption commandOption in commandOptions)
+            var src = CommandOptionListController.commandOptionList;
+            if (src?.commandOptions == null) return;
+            var origByHash = new Dictionary<string, CommandOption>();
+            foreach (var o in src.commandOptions)
             {
-                if (RowIncludedInFiltering(commandOption))
-                {
-                    // remove anything that is a premium event (cost -1)
-                    if(commandOption.costSilverStore >= 0)
-                    {
-                        filteredRows.Add(commandOption);
-                    }
-                }
+                if (o != null && !string.IsNullOrEmpty(o.actionHash))
+                    origByHash[o.actionHash] = o;
             }
-
-            return filteredRows;
+            foreach (var opt in commandOptions)
+            {
+                if (!origByHash.TryGetValue(opt.actionHash, out var orig)) continue;
+                opt.costSilverStore = orig.costSilverStore;
+                opt.localCooldownMs = orig.localCooldownMs;
+                opt.globalCooldownMs = orig.globalCooldownMs;
+                opt.storeEnabled = orig.storeEnabled;
+            }
+            priceBuffers.Clear();
+            localCdBuffers.Clear();
+            globalCdBuffers.Clear();
+            UpdateFilteredRows(true);
         }
 
-        private bool RowIncludedInFiltering(CommandOption commandOption)
+        private void DrawCategoryBadge(Rect rect, string category)
         {
-            bool included = true;
-
-            if (currentCategory != "All")
+            string cat = category ?? "Other";
+            string glyph;
+            Color bg;
+            switch (cat)
             {
-                switch(currentCategory)
-                {
-                    default:
-                        if (commandOption.Action().Category != currentCategory.ToString())
-                        {
-                            return false;
-                        }
-                        break;
-                }
+                case "Event":
+                    glyph = "!"; bg = new Color(0.85f, 0.60f, 0.15f, 0.85f); break;
+                case "Mental Break":
+                    glyph = "!"; bg = new Color(0.80f, 0.25f, 0.20f, 0.85f); break;
+                case "Colonists":
+                case "Colonist State":
+                    glyph = "C"; bg = new Color(0.25f, 0.50f, 0.85f, 0.85f); break;
+                case "Health effect":
+                    glyph = "+"; bg = new Color(0.75f, 0.22f, 0.30f, 0.85f); break;
+                case "Game Condition":
+                    glyph = "*"; bg = new Color(0.25f, 0.65f, 0.75f, 0.85f); break;
+                default:
+                    glyph = cat.Length > 0 ? cat.Substring(0, 1).ToUpperInvariant() : "?";
+                    bg = new Color(0.35f, 0.38f, 0.45f, 0.80f);
+                    break;
             }
-
-            if (searchQuery != "")
-            {
-                // Does CommandOption fit search query
-
-                // Minify CommandOptionName
-                string commandOptionNameMinified = commandOption.Action().Name.Replace(" ", "").ToLower();
-
-                // Get each section of text separated by spaces
-                List<string> searchQueryMatches = new List<string>();
-                if (searchQuery.Contains(" "))
-                {
-                    searchQueryMatches = searchQuery.Split(' ').OfType<string>().ToList();
-                }
-                else
-                {
-                    searchQueryMatches.Add(searchQuery);
-                }                   
-
-                foreach (string searchText in searchQueryMatches)
-                {
-                    // If either one of the search text sections contains or is equal to a command option name, stop checking and include in list
-                    if (searchText.ToLower() == commandOptionNameMinified || commandOptionNameMinified.Contains(searchText.ToLower()))
-                    {
-                        return true;
-                    }
-                }
-                
-                // If no searching matched and there search query is not blank do not include
-                included = false;
-            }
-
-            return included;
-        }
-
-        private void DrawItemRow(Rect rect, CommandOption commandOption, int index)
-        {
-            // Highlight every other row
-
-            if (index % 2 == 1)
-            {
-                Widgets.DrawLightHighlight(rect);
-            }
-
+            Rect box = rect.ContractedBy(2f);
+            Widgets.DrawBoxSolid(box, bg);
+            var oldAnchor = Text.Anchor;
+            var oldFont = Text.Font;
             Text.Font = GameFont.Small;
-            GUI.BeginGroup(rect);
-            float num = rect.width;
-
-            Rect rect1 = new Rect(num - 100f, 0f, 100f, rect.height);
-            rect1 = rect1.Rounded();
-
-            // TextAnchor Fix
-
-            rect1.xMax -= 5f;
-            rect1.xMin += 5f;
-
-            if (Text.Anchor == TextAnchor.MiddleLeft)
-            {
-                rect1.xMax += 300f;
-            }
-            if (Text.Anchor == TextAnchor.MiddleRight)
-            {
-                rect1.xMin -= 300f;
-            }
-
-            Rect rect2 = new Rect(num - 560f, 0f, 75f, rect.height);
-
-            // Store value for reference
-            int newPrice = commandOption.costSilverStore;
-            string priceLabel = newPrice.ToString();
-
-            int newLocalCooldown = commandOption.localCooldownMs /  1000;
-            string localCooldownLabel = newLocalCooldown.ToString();
-
-            int newGlobalCooldown = commandOption.globalCooldownMs / 1000;
-            string globalCooldownLabel = newGlobalCooldown.ToString();
-
-            // Silver Cost
-            Widgets.TextFieldNumeric(rect2, ref newPrice, ref priceLabel, 0f);
-            filteredRows[index].costSilverStore = newPrice;
-
-            // Local Cooldown
-
-            rect2.x += rect2.width + 75f;
-
-            Widgets.TextFieldNumeric(rect2, ref newLocalCooldown, ref localCooldownLabel, 0f);
-            filteredRows[index].localCooldownMs = newLocalCooldown * 1000;
-
-            // Global Cooldown
-
-            rect2.x += rect2.width + 100f;
-
-            Widgets.TextFieldNumeric(rect2, ref newGlobalCooldown, ref globalCooldownLabel, 0f);
-            filteredRows[index].globalCooldownMs = newGlobalCooldown * 1000;
-
-            // Icons for ItemDefs
-            Rect rect3 = new Rect(0f, 0f, 27f, 27f);
-            if (commandOption.Action() is ItemAction)
-            {
-                ItemAction itemAction = (ItemAction)commandOption.Action();
-                ThingDef thingDef = itemAction.thingDef;
-                Widgets.ThingIcon(rect3, thingDef);
-                Widgets.InfoCardButton(40f, 0f, thingDef);
-            }
-            // duplicated code for getting the tame animal images and descriptions
-            if (commandOption.Action() is TameAnimalAction)
-            {
-                TameAnimalAction itemAction = (TameAnimalAction)commandOption.Action();
-                ThingDef thingDef = itemAction.thingDef;
-                Widgets.ThingIcon(rect3, thingDef);
-                Widgets.InfoCardButton(40f, 0f, thingDef);
-            }
-
-            // Label for item/event
-
-            Text.Anchor = TextAnchor.MiddleLeft;
-            Rect rect4 = new Rect(80f, 0f, rect.width - 80f, rect.height);
-            Text.WordWrap = false;
+            Text.Anchor = TextAnchor.MiddleCenter;
             GUI.color = Color.white;
-            Widgets.Label(rect4, commandOption.Action().Name.CapitalizeFirst());
-            Text.WordWrap = true;
-
-            GenUI.ResetLabelAlign();
-            GUI.EndGroup();
+            Widgets.Label(box, glyph);
+            Text.Anchor = oldAnchor;
+            Text.Font = oldFont;
         }
 
-        public override Vector2 InitialSize
+        private void DrawSortHeader(Rect rect, string label, string key)
         {
-            get
+            string display = sortBy == key ? label + (sortAsc ? " ▲" : " ▼") : label;
+            if (Widgets.ButtonText(rect, display, false, true, Color.white))
             {
-                return new Vector2(1024f, (float)UI.screenHeight * 0.9f);
+                if (sortBy == key) sortAsc = !sortAsc;
+                else { sortBy = key; sortAsc = true; }
+                SortFilteredRows();
             }
         }
 
-        enum ItemCategory
-            {
-                All = 0,
-                Item = 1,
-                Event = 2,
-                Colonists = 3,
-                Apparel = 4,
-                MeleeWeapons = 5,
-                RangedWeapons = 6,
-                Drugs = 7,
-                Meat = 8,
-                Leather = 9,
-                Consumables = 10,
-                Metal = 12,
-                Animal = 13,
-                Furniture = 14
-            };
-
-        enum SortMethod
-            {
-                Name = 0,
-                Cost = 1,
-                LocalCooldown = 2,
-                GlobalCooldown = 3
-            };
-
-        enum SortOrder
+        private void UpdateFilteredRows(bool force)
         {
-            Ascending,
-            Descending
+            if (!force && searchQuery == lastSearchQuery && currentCategory == lastCategory)
+                return;
+
+            lastSearchQuery = searchQuery;
+            lastCategory = currentCategory;
+            string q = (searchQuery ?? "").Trim().ToLowerInvariant();
+
+            filteredRows = commandOptions.Where(o =>
+            {
+                var action = actionCache[o.actionHash];
+                if (currentCategory != "All" && (action.Category ?? "Other") != currentCategory)
+                    return false;
+                if (!string.IsNullOrEmpty(q))
+                {
+                    string n = (action.Name ?? "").ToLowerInvariant();
+                    string c = (action.Category ?? "").ToLowerInvariant();
+                    if (!n.Contains(q) && !c.Contains(q)) return false;
+                }
+                return true;
+            }).ToList();
+
+            SortFilteredRows();
         }
 
-        static string searchQuery = "";
-
-        static string currentCategory = "All";
-
-        static SortMethod sortMethod = SortMethod.Name;
-
-        static SortOrder sortOrder = SortOrder.Ascending;
-
-        static string lastSearchQuery = "";
-
-        static string lastCategory = "All";
-
-        static SortMethod lastSortMethod = SortMethod.Name;
+        private void SortFilteredRows()
+        {
+            IEnumerable<CommandOption> ordered = sortBy switch
+            {
+                "Category" => sortAsc
+                    ? filteredRows.OrderBy(o => actionCache[o.actionHash].Category)
+                    : filteredRows.OrderByDescending(o => actionCache[o.actionHash].Category),
+                "Price" => sortAsc
+                    ? filteredRows.OrderBy(o => o.costSilverStore)
+                    : filteredRows.OrderByDescending(o => o.costSilverStore),
+                "LocalCD" => sortAsc
+                    ? filteredRows.OrderBy(o => o.localCooldownMs)
+                    : filteredRows.OrderByDescending(o => o.localCooldownMs),
+                "GlobalCD" => sortAsc
+                    ? filteredRows.OrderBy(o => o.globalCooldownMs)
+                    : filteredRows.OrderByDescending(o => o.globalCooldownMs),
+                _ => sortAsc
+                    ? filteredRows.OrderBy(o => actionCache[o.actionHash].Name)
+                    : filteredRows.OrderByDescending(o => actionCache[o.actionHash].Name)
+            };
+            filteredRows = ordered.ToList();
+        }
     }
 }

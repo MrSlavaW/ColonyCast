@@ -11,15 +11,18 @@ namespace ColonyCast
         private int _localCooldownMs;
         private int _globalCooldownMs;
         private int _costSilverStore;
+        private bool _storeEnabled = true;
 
         public string actionHash { get => _actionHash; set => _actionHash = value; }
         public int localCooldownMs { get => _localCooldownMs; set => _localCooldownMs = value; }
         public int globalCooldownMs { get => _globalCooldownMs; set => _globalCooldownMs = value; }
         public int costSilverStore { get => _costSilverStore; set => _costSilverStore = value; }
+        public bool storeEnabled { get => _storeEnabled; set => _storeEnabled = value; }
 
         public IAction Action()
         {
-                return ActionList.actionLookup[this.actionHash];
+            if (string.IsNullOrEmpty(this.actionHash) || ActionList.actionLookup == null) return null;
+            return ActionList.actionLookup.TryGetValue(this.actionHash, out var action) ? action : null;
         }
 
         public object Clone()
@@ -29,7 +32,8 @@ namespace ColonyCast
                 actionHash = actionHash,
                 localCooldownMs = localCooldownMs,
                 globalCooldownMs = globalCooldownMs,
-                costSilverStore = costSilverStore
+                costSilverStore = costSilverStore,
+                storeEnabled = storeEnabled
             };
         }
 
@@ -39,6 +43,7 @@ namespace ColonyCast
             Scribe_Values.Look(ref _localCooldownMs, "localCooldownMs");
             Scribe_Values.Look(ref _globalCooldownMs, "globalCooldownMs");
             Scribe_Values.Look(ref _costSilverStore, "costSilverStore");
+            Scribe_Values.Look(ref _storeEnabled, "storeEnabled", true);
         }
     }
 

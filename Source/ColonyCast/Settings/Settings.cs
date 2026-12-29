@@ -26,13 +26,17 @@ namespace ColonyCast
         bool showSecret = false;
         string silverBuffer;
         string limitBuffer;
+        string baseLimitBuffer;
 
         public static int silverAwardPoints = -1;
 
-        // Units a viewer may buy per 10-minute window; 0 = unlimited.
-        // Mode: "items" counts every unit, "drop" counts one per purchase.
+        // Quota model: purchaseLimit = refill per 10 minutes (0 = no refill).
+        // Limit is disabled ONLY when purchaseLimitMode == "off".
+        // Mode: "items" counts every unit, "drop" counts one per purchase, "off" disables limit.
         public static int purchaseLimit = 0;
         public static string purchaseLimitMode = "items";
+        public static int purchaseBaseLimit = 5;
+        public static string purchaseStreamStartMode = "reset"; // reset | keep | add
 
         // Local-first catalogue prices/cooldowns: persisted in user config and
         // pushed to the server on startup.
@@ -47,6 +51,8 @@ namespace ColonyCast
             Scribe_Values.Look(ref silverAwardPoints, "silverAwardPoints");
             Scribe_Values.Look(ref purchaseLimit, "purchaseLimit", 0);
             Scribe_Values.Look(ref purchaseLimitMode, "purchaseLimitMode", "items");
+            Scribe_Values.Look(ref purchaseBaseLimit, "purchaseBaseLimit", 5);
+            Scribe_Values.Look(ref purchaseStreamStartMode, "purchaseStreamStartMode", "reset");
             Scribe_Collections.Look(ref storedOptions, "commandOptions", LookMode.Deep);
             if (storedOptions == null) storedOptions = new List<CommandOption>();
 
@@ -153,8 +159,8 @@ namespace ColonyCast
             }
             y += 34f;
 
-            // Purchase limit per 10-minute window + mode toggle on its own row
-            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Purchase limit (10 min):");
+            // Purchase quota: refill per 10 min + mode toggle + base limit & stream-start rule
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Quota refill (10 min):");
             if (limitBuffer == null) limitBuffer = purchaseLimit.ToString();
             Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref purchaseLimit, ref limitBuffer);
             if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
@@ -166,14 +172,28 @@ namespace ColonyCast
                 ColonyCastAPI.ResetPurchaseLimits();
             }
             y += 30f;
-            if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 190f, 26f),
-                    purchaseLimitMode == "drop" ? "Mode: per drop" : "Mode: per item"))
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Base limit on reset:");
+            if (baseLimitBuffer == null) baseLimitBuffer = purchaseBaseLimit.ToString();
+            Widgets.TextFieldNumeric(new Rect(fieldX, y, 80f, 26f), ref purchaseBaseLimit, ref baseLimitBuffer);
+            if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 220f, 26f),
+                    purchaseStreamStartMode == "keep" ? "Stream start: Keep" :
+                    purchaseStreamStartMode == "add" ? "Stream start: Add base" : "Stream start: Reset to base"))
             {
-                purchaseLimitMode = purchaseLimitMode == "drop" ? "items" : "drop";
+                purchaseStreamStartMode = purchaseStreamStartMode == "reset" ? "keep" :
+                                          purchaseStreamStartMode == "keep" ? "add" : "reset";
+                ColonyCastAPI.PostConfig();
+            }
+            y += 30f;
+            if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 190f, 26f),
+                    purchaseLimitMode == "drop" ? "Mode: per drop" :
+                    purchaseLimitMode == "off" ? "Mode: OFF" : "Mode: per item"))
+            {
+                purchaseLimitMode = purchaseLimitMode == "items" ? "drop" :
+                                    purchaseLimitMode == "drop" ? "off" : "items";
                 ColonyCastAPI.PostConfig();
             }
             Widgets.Label(new Rect(fieldX + 200f, y, 460f, 24f),
-                "0 = unlimited. Resets every 10 minutes; refunds give units back.");
+                "Only Mode: OFF disables limits. 0 = no refill every 10 min.");
             y += 40f;
 
             Widgets.Label(new Rect(rect.x, y, labelW, 24f), "ColonyCast is open source:");

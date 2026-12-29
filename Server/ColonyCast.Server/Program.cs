@@ -265,7 +265,7 @@ app.MapGet("/twitch/balance", (HttpRequest req) =>
 {
     if (ExtClaims(req, out var u) is { } err) return err;
     var ch = store.Channel(u.ChannelId);
-    return Results.Ok(new { balance = ch.AccrueAndBalance(u.OpaqueId), silverAwardPoints = ch.SilverAwardPoints, sessionActive = ch.SessionActive, purchaseLimit = ch.PurchaseLimit, purchasesRemaining = ch.PurchaseRemaining(u.OpaqueId) });
+    return Results.Ok(new { balance = ch.AccrueAndBalance(u.OpaqueId), silverAwardPoints = ch.SilverAwardPoints, sessionActive = ch.SessionActive, purchaseLimit = ch.PurchaseLimit, purchaseLimitMode = ch.PurchaseLimitMode, purchasesRemaining = ch.PurchaseRemaining(u.OpaqueId) });
 });
 
 app.MapGet("/twitch/store", (HttpRequest req) =>
@@ -280,6 +280,7 @@ app.MapGet("/twitch/store", (HttpRequest req) =>
         items = ch.StoreItems(q, limit),
         sessionActive = ch.SessionActive,
         purchaseLimit = ch.PurchaseLimit,
+        purchaseLimitMode = ch.PurchaseLimitMode,
         purchasesRemaining = ch.PurchaseRemaining(u.OpaqueId)
     });
 });
@@ -293,14 +294,17 @@ app.MapPost("/twitch/store/buy", async (HttpRequest req) =>
         return Results.BadRequest(new { error = "actionHash required" });
     int amount = Math.Clamp(body.amount <= 0 ? 1 : body.amount, 1, 999);
     var ch = store.Channel(u.ChannelId);
-    var result = ch.TryBuy(u.OpaqueId, body.actionHash, amount, SanitizeDisplayName(body.displayName));
+    string? buyerName = SanitizeDisplayName(body.displayName) ?? ch.LookupKnownDisplayName(u.OpaqueId, u.UserId);
+    if (string.IsNullOrEmpty(buyerName) && !string.IsNullOrEmpty(u.UserId) && ServerStore.Identity != null)
+        buyerName = await ServerStore.Identity.ResolveOrFetchAsync(u.UserId);
+    var result = ch.TryBuy(u.OpaqueId, body.actionHash, amount, buyerName);
     if (!result.Ok)
     {
         int status = result.Error == "cooldown" ? 429 : 400;
         return Results.Json(new { error = result.Error, message = result.Message, retryAfterMs = result.RetryAfterMs }, statusCode: status);
     }
     pubsub.Publish(u.ChannelId, new { type = "store_purchase", actionHash = body.actionHash, amount });
-    return Results.Ok(new { balance = result.Balance, queued = result.Queued, purchaseLimit = ch.PurchaseLimit, purchasesRemaining = ch.PurchaseRemaining(u.OpaqueId) });
+    return Results.Ok(new { balance = result.Balance, queued = result.Queued, purchaseLimit = ch.PurchaseLimit, purchaseLimitMode = ch.PurchaseLimitMode, purchasesRemaining = ch.PurchaseRemaining(u.OpaqueId) });
 });
 
 // ---- Channel Points rewards (mapping admin) ---------------------------------
@@ -613,7 +617,7 @@ app.MapGet("/loyalty/config", (HttpRequest req) =>
 {
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
     var ch0 = store.Channel(chId);
-    return Results.Ok(new ConfigBody { silverAwardPoints = ch0.SilverAwardPoints, purchaseLimit = ch0.PurchaseLimit, purchaseLimitMode = ch0.PurchaseLimitMode });
+    return Results.Ok(new ConfigBody { silverAwardPoints = ch0.SilverAwardPoints, purchaseLimit = ch0.PurchaseLimit, purchaseLimitMode = ch0.PurchaseLimitMode, purchaseBaseLimit = ch0.PurchaseBaseLimit, purchaseStreamStartMode = ch0.PurchaseStreamStartMode });
 });
 
 app.MapPost("/loyalty/config", async (HttpRequest req) =>
@@ -626,6 +630,8 @@ app.MapPost("/loyalty/config", async (HttpRequest req) =>
         ch1.SilverAwardPoints = body.silverAwardPoints;
         ch1.PurchaseLimit = body.purchaseLimit;
         ch1.PurchaseLimitMode = body.purchaseLimitMode ?? ch1.PurchaseLimitMode;
+        if (body.purchaseBaseLimit >= 0) ch1.PurchaseBaseLimit = body.purchaseBaseLimit;
+        if (!string.IsNullOrEmpty(body.purchaseStreamStartMode)) ch1.PurchaseStreamStartMode = body.purchaseStreamStartMode;
     }
     return Results.Ok(new { success = true });
 });
@@ -1209,6 +1215,27 @@ public sealed class TwitchIdentityResolver
         return string.IsNullOrEmpty(displayName) || displayName == userId || displayName.All(char.IsDigit);
     }
 
+    public async Task<string?> ResolveOrFetchAsync(string userId)
+    {
+        if (!Configured || string.IsNullOrEmpty(userId)) return null;
+        lock (_lock)
+        {
+            if (_cache.TryGetValue(userId, out var cached)) return cached;
+            if (_missUntilUtc.TryGetValue(userId, out var until) && until > DateTime.UtcNow) return null;
+        }
+        try
+        {
+            string? login = await FetchLoginAsync(userId).ConfigureAwait(false);
+            lock (_lock)
+            {
+                if (!string.IsNullOrEmpty(login)) _cache[userId] = login!;
+                else _missUntilUtc[userId] = DateTime.UtcNow.AddMinutes(10);
+            }
+            return login;
+        }
+        catch { return null; }
+    }
+
     public void ResolveAsync(string userId, Action<string, string> onResolved)
     {
         if (!Configured || string.IsNullOrEmpty(userId)) return;
@@ -1374,7 +1401,7 @@ public readonly record struct ExtUser(string ChannelId, string OpaqueId, string 
 public sealed class AuthModRequest { public string? secret { get; set; } public string? colonyId { get; set; } }
 public sealed class AuthModResponse { public string? token { get; set; } }
 public sealed class PostWorldBody { public string? world { get; set; } }
-public sealed class ConfigBody { public int silverAwardPoints { get; set; } public int purchaseLimit { get; set; } public string? purchaseLimitMode { get; set; } }
+public sealed class ConfigBody { public int silverAwardPoints { get; set; } public int purchaseLimit { get; set; } public string? purchaseLimitMode { get; set; } public int purchaseBaseLimit { get; set; } = 5; public string? purchaseStreamStartMode { get; set; } }
 
 public sealed class ValidCommandDto
 {
@@ -2032,6 +2059,8 @@ public sealed class ServerStore
         AddColumnIfMissing("channels", "stream_started_at", "TEXT");
         AddColumnIfMissing("channels", "purchase_limit", "INTEGER NOT NULL DEFAULT 0");
         AddColumnIfMissing("channels", "purchase_limit_mode", "TEXT NOT NULL DEFAULT 'items'");
+        AddColumnIfMissing("channels", "purchase_base_limit", "INTEGER NOT NULL DEFAULT 5");
+        AddColumnIfMissing("channels", "purchase_stream_start_mode", "TEXT NOT NULL DEFAULT 'reset'");
         AddColumnIfMissing("colonists", "profile_json", "TEXT");
 
         // Colonists: migrate pre-colony-scoped table (PK without colony_id) in place.
@@ -2140,11 +2169,23 @@ public sealed class ChannelState
         set { _purchaseLimit = Math.Max(0, value); if (!_loading) PersistChannelRow(); }
     }
 
-    private string _purchaseLimitMode = "items"; // items | drop (per purchase transaction)
+    private string _purchaseLimitMode = "items"; // items | drop | off
     public string PurchaseLimitMode
     {
         get => _purchaseLimitMode;
-        set { _purchaseLimitMode = value == "drop" ? "drop" : "items"; if (!_loading) PersistChannelRow(); }
+        set { _purchaseLimitMode = (value == "drop" || value == "off") ? value : "items"; if (!_loading) PersistChannelRow(); }
+    }
+    private int _purchaseBaseLimit = 5;
+    public int PurchaseBaseLimit
+    {
+        get => _purchaseBaseLimit;
+        set { _purchaseBaseLimit = Math.Max(0, value); if (!_loading) PersistChannelRow(); }
+    }
+    private string _purchaseStreamStartMode = "reset"; // reset | keep | add
+    public string PurchaseStreamStartMode
+    {
+        get => _purchaseStreamStartMode;
+        set { _purchaseStreamStartMode = (value == "keep" || value == "add") ? value : "reset"; if (!_loading) PersistChannelRow(); }
     }
 
     // Categories that are poll-only by default (hidden from the store).
@@ -2218,8 +2259,8 @@ public sealed class ChannelState
             using var conn = OpenDb(_dbPath);
             using var cmd = conn.CreateCommand();
             cmd.CommandText = """
-                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit, purchase_limit_mode)
-                VALUES ($cid, $secret, $silver, $world, $public, $activeColony, $streamStarted, $purchaseLimit, $purchaseLimitMode)
+                INSERT INTO channels (channel_id, pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit, purchase_limit_mode, purchase_base_limit, purchase_stream_start_mode)
+                VALUES ($cid, $secret, $silver, $world, $public, $activeColony, $streamStarted, $purchaseLimit, $purchaseLimitMode, $purchaseBaseLimit, $purchaseStreamStartMode)
                 ON CONFLICT(channel_id) DO UPDATE SET
                     pairing_secret = excluded.pairing_secret,
                     silver_award_points = excluded.silver_award_points,
@@ -2228,7 +2269,9 @@ public sealed class ChannelState
                     active_colony_id = excluded.active_colony_id,
                     stream_started_at = excluded.stream_started_at,
                     purchase_limit = excluded.purchase_limit,
-                    purchase_limit_mode = excluded.purchase_limit_mode
+                    purchase_limit_mode = excluded.purchase_limit_mode,
+                    purchase_base_limit = excluded.purchase_base_limit,
+                    purchase_stream_start_mode = excluded.purchase_stream_start_mode
                 """;
             cmd.Parameters.AddWithValue("$cid", ChannelId);
             cmd.Parameters.AddWithValue("$secret", (object?)PairingSecret ?? DBNull.Value);
@@ -2239,6 +2282,8 @@ public sealed class ChannelState
             cmd.Parameters.AddWithValue("$streamStarted", (object?)_streamStartedAt ?? DBNull.Value);
             cmd.Parameters.AddWithValue("$purchaseLimit", _purchaseLimit);
             cmd.Parameters.AddWithValue("$purchaseLimitMode", _purchaseLimitMode);
+            cmd.Parameters.AddWithValue("$purchaseBaseLimit", _purchaseBaseLimit);
+            cmd.Parameters.AddWithValue("$purchaseStreamStartMode", _purchaseStreamStartMode);
             cmd.ExecuteNonQuery();
         }
     }
@@ -2250,7 +2295,7 @@ public sealed class ChannelState
 
         using (var cmd = conn.CreateCommand())
         {
-            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit, purchase_limit_mode FROM channels WHERE channel_id = $cid";
+            cmd.CommandText = "SELECT pairing_secret, silver_award_points, world_name, public_roster, active_colony_id, stream_started_at, purchase_limit, purchase_limit_mode, purchase_base_limit, purchase_stream_start_mode FROM channels WHERE channel_id = $cid";
             cmd.Parameters.AddWithValue("$cid", channelId);
             using var r = cmd.ExecuteReader();
             if (r.Read())
@@ -2263,6 +2308,8 @@ public sealed class ChannelState
                 ch._streamStartedAt = r.IsDBNull(5) ? null : r.GetString(5);
                 ch._purchaseLimit = r.IsDBNull(6) ? 0 : r.GetInt32(6);
                 ch._purchaseLimitMode = r.IsDBNull(7) ? "items" : r.GetString(7);
+                ch._purchaseBaseLimit = r.IsDBNull(8) ? 5 : r.GetInt32(8);
+                ch._purchaseStreamStartMode = r.IsDBNull(9) ? "reset" : r.GetString(9);
             }
         }
 
@@ -2733,7 +2780,64 @@ public sealed class ChannelState
     }
 
     // Loyalty silver: lazily award SilverAwardPoints per 5 minutes of elapsed (0 = accrual off)
-    // time since the viewer's last accrual, whenever they interact.
+    // time ONLY while the colony session is active (and for regular viewers, while recently
+    // present in viewer_presence). Accounts listed in COLONYCAST_ACCRUAL_SKIP_PRESENCE
+    // (comma-separated opaqueId/userId) accrue whenever the colony is online.
+    private static readonly HashSet<string> _accrualSkipPresence = new(
+        (Environment.GetEnvironmentVariable("COLONYCAST_ACCRUAL_SKIP_PRESENCE") ?? "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        StringComparer.OrdinalIgnoreCase);
+
+    private bool IsViewerRecentlyPresent(string userId, DateTime now)
+    {
+        if (string.IsNullOrEmpty(userId)) return false;
+        if (_accrualSkipPresence.Contains(userId) || _accrualSkipPresence.Contains(userId.TrimStart('U', 'u')))
+            return true;
+        try
+        {
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT MAX(last_open_utc) FROM viewer_presence WHERE channel_id = $cid AND (opaque_id = $uid OR user_id = $uid)";
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$uid", userId);
+            var raw = cmd.ExecuteScalar() as string;
+            if (string.IsNullOrEmpty(raw) || !DateTime.TryParse(raw, null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var lastSeen))
+                return false;
+            return (now - lastSeen) <= TimeSpan.FromMinutes(10);
+        }
+        catch { return false; }
+    }
+
+    public string? LookupKnownDisplayName(string opaqueId, string? userId)
+    {
+        try
+        {
+            using var conn = OpenDb(_dbPath);
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT display_name FROM viewer_presence
+                WHERE channel_id = $cid AND display_name IS NOT NULL AND display_name <> ''
+                  AND display_name <> $oid AND ($uid = '' OR display_name <> $uid)
+                  AND (opaque_id = $oid OR ($uid <> '' AND user_id = $uid))
+                ORDER BY last_open_utc DESC LIMIT 1
+                """;
+            cmd.Parameters.AddWithValue("$cid", ChannelId);
+            cmd.Parameters.AddWithValue("$oid", opaqueId ?? "");
+            cmd.Parameters.AddWithValue("$uid", userId ?? "");
+            var name = cmd.ExecuteScalar() as string;
+            if (!string.IsNullOrEmpty(name)) return name;
+            cmd.CommandText = """
+                SELECT display_name FROM colonists
+                WHERE channel_id = $cid AND display_name IS NOT NULL AND display_name <> ''
+                  AND display_name <> $oid AND ($uid = '' OR display_name <> $uid)
+                  AND (opaque_id = $oid OR ($uid <> '' AND user_id = $uid))
+                LIMIT 1
+                """;
+            return cmd.ExecuteScalar() as string;
+        }
+        catch { return null; }
+    }
+
     public long AccrueAndBalance(string userId, string? colonyId = null)
     {
         string colony = ResolveColony(colonyId);
@@ -2747,10 +2851,16 @@ public sealed class ChannelState
                 PersistBalance(userId, colony);
                 return _balances.GetValueOrDefault(key);
             }
+            if (!SessionActive || !IsViewerRecentlyPresent(userId, now))
+            {
+                _lastAccrualUtc[key] = now;
+                PersistBalance(userId, colony);
+                return _balances.GetValueOrDefault(key);
+            }
             long wholePeriods = (long)((now - last).TotalMinutes / 5);
             if (wholePeriods > 0 && SilverAwardPoints > 0)
             {
-                long award = wholePeriods * SilverAwardPoints;
+                long award = Math.Min(wholePeriods, 12) * SilverAwardPoints;
                 _balances[key] = _balances.GetValueOrDefault(key) + award;
                 _lastAccrualUtc[key] = last.AddMinutes(wholePeriods * 5);
                 PersistBalance(userId, colony);
@@ -2963,10 +3073,12 @@ public sealed class ChannelState
         cmd.ExecuteNonQuery();
     }
 
-    // Remaining purchases this stream; null when the limit is disabled.
+    // Remaining purchases this stream; null ONLY when Mode: OFF.
     public int? PurchaseRemaining(string opaqueId)
     {
-        return PurchaseLimit <= 0 ? null : Math.Max(0, PurchaseLimit - StreamPurchaseCount(opaqueId));
+        if (PurchaseLimitMode == "off") return null;
+        int effectiveLimit = Math.Max(0, PurchaseBaseLimit) + Math.Max(0, PurchaseLimit);
+        return Math.Max(0, effectiveLimit - StreamPurchaseCount(opaqueId));
     }
 
     public BuyResult TryBuy(string userId, string actionHash, int amount, string? displayName = null)
@@ -2985,11 +3097,12 @@ public sealed class ChannelState
                 return BuyResult.Fail("insufficient_silver", $"Need {cost} silver, balance is {balance}.");
 
             int limitUnits = PurchaseLimitMode == "drop" ? 1 : amount;
-            if (PurchaseLimit > 0)
+            if (PurchaseLimitMode != "off")
             {
+                int effectiveLimit = Math.Max(0, PurchaseBaseLimit) + Math.Max(0, PurchaseLimit);
                 int used = StreamPurchaseCount(userId);
-                if (used + limitUnits > PurchaseLimit)
-                    return BuyResult.Fail("purchase_limit", $"Purchase limit reached: {used}/{PurchaseLimit} bought in the current 10 minutes. It resets every 10 minutes.");
+                if (used + limitUnits > effectiveLimit)
+                    return BuyResult.Fail("purchase_limit", $"Purchase limit reached: {used}/{effectiveLimit} used. Refills +{PurchaseLimit} every 10 minutes.");
             }
 
             var now = DateTime.UtcNow;

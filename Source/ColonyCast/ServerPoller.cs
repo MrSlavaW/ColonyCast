@@ -25,14 +25,65 @@ namespace ColonyCast
         {
         }
 
+        public override void ExposeData()
+        {
+            base.ExposeData();
+            List<SavedCommand> saved = null;
+            if (Scribe.mode == LoadSaveMode.Saving)
+            {
+                saved = new List<SavedCommand>();
+                foreach (var c in commandQueue.ToArray())
+                {
+                    saved.Add(new SavedCommand
+                    {
+                        actionHash = c.actionHash,
+                        amount = c.amount,
+                        boughtBy = c.boughtBy,
+                        buyerKey = c.buyerKey
+                    });
+                }
+            }
+            Scribe_Collections.Look(ref saved, "pendingCommands", LookMode.Deep);
+            if (Scribe.mode == LoadSaveMode.PostLoadInit && saved != null)
+            {
+                foreach (var s in saved)
+                {
+                    if (s == null || string.IsNullOrEmpty(s.actionHash)) continue;
+                    commandQueue.Enqueue(new Command
+                    {
+                        actionHash = s.actionHash,
+                        amount = s.amount,
+                        boughtBy = s.boughtBy,
+                        buyerKey = s.buyerKey
+                    });
+                }
+            }
+        }
+
+        private class SavedCommand : IExposable
+        {
+            public string actionHash;
+            public int amount;
+            public string boughtBy;
+            public string buyerKey;
+
+            public void ExposeData()
+            {
+                Scribe_Values.Look(ref actionHash, "actionHash");
+                Scribe_Values.Look(ref amount, "amount", 1);
+                Scribe_Values.Look(ref boughtBy, "boughtBy");
+                Scribe_Values.Look(ref buyerKey, "buyerKey");
+            }
+        }
+
         public override void FinalizeInit()
         {
             previousDateTime = DateTime.Now;
         }
 
-        public override void GameComponentTick()
+        public override void GameComponentUpdate()
         {
-            // Only do this stuff if the mod successfully connected to the server
+            // Run polling on Update() so the server stays SessionActive even while paused.
             if (ColonyCastSettings.initialiseSuccessful)
             {
                 if (DateTime.UtcNow - lastGETRequest > timeBetweenRequests)
@@ -42,7 +93,7 @@ namespace ColonyCast
                 }
             }
 
-            // Colonist roster sync (main-thread snapshot, background HTTP, apply next tick).
+            // Colonist roster sync (main-thread snapshot, background HTTP, apply next frame).
             var registry = ColonistRegistryComponent.Get();
             if (registry != null && registry.PendingResponse != null)
             {
@@ -77,7 +128,10 @@ namespace ColonyCast
                     }
                 });
             }
+        }
 
+        public override void GameComponentTick()
+        {
             if (commandQueue.TryDequeue(out Command command))
             {
                 // Unknown hash (mod list changed / stale command): drop it instead of crashing the tick.
@@ -102,7 +156,7 @@ namespace ColonyCast
                             buyerKey = isPoll ? null : command.buyerKey,
                             amount = command.amount,
                             refundSilver = isPoll ? 0 : action.CostSilverStore * command.amount,
-                            limitUnits = isPoll ? 0 : (ColonyCastSettings.purchaseLimitMode == "drop" ? 1 : command.amount),
+                            limitUnits = isPoll || ColonyCastSettings.purchaseLimitMode == "off" ? 0 : (ColonyCastSettings.purchaseLimitMode == "drop" ? 1 : command.amount),
                             receivedTicks = DateTime.UtcNow.Ticks
                         };
                         PendingDropsComponent.SyncAddDrop(drop);
