@@ -158,9 +158,14 @@ namespace ColonyCast.CustomEvents
             if (ev.steps != null)
             {
                 foreach (var s in ev.steps)
-                    stepsH += s.type == CustomStepType.Raid ? 182f : 116f;
+                {
+                    if (s.type == CustomStepType.Raid)
+                        stepsH += 206f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f);
+                    else
+                        stepsH += 116f;
+                }
             }
-            float estH = 320f + stepsH + 220f;
+            float estH = 320f + stepsH + 240f;
             Rect viewRect = new Rect(0f, 0f, contentW, Math.Max(rect.height, estH));
             Widgets.BeginScrollView(rect, ref editorScroll, viewRect);
 
@@ -218,7 +223,9 @@ namespace ColonyCast.CustomEvents
             {
                 var step = ev.steps[i];
                 bool isRaid = step.type == CustomStepType.Raid;
-                float cardH = isRaid ? 172f : 108f;
+                float cardH = isRaid
+                    ? 196f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f)
+                    : 108f;
                 Rect card = new Rect(0f, y, contentW, cardH);
                 Widgets.DrawBoxSolid(card, new Color(1f, 1f, 1f, 0.05f));
                 Widgets.DrawBox(card);
@@ -314,22 +321,83 @@ namespace ColonyCast.CustomEvents
                         OpenSimpleDefPicker("Pick Hostile Faction", DefDatabase<FactionDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Faction" }).ToList(), e => step.factionDefName = e.Id);
 
                     float ry5 = y + 136f;
-                    if (Widgets.ButtonText(new Rect(8f, ry5, 175f, 24f), string.IsNullOrEmpty(step.forcedHediffDefName) ? "Hediff: None" : $"Hediff: {step.forcedHediffDefName}"))
-                        OpenSimpleDefPicker("Pick Forced Hediff", DefDatabase<HediffDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Hediff" }).ToList(), e => step.forcedHediffDefName = e.Id);
-                    bool perm = step.forcedHediffPermanent;
-                    Widgets.CheckboxLabeled(new Rect(189f, ry5, 72f, 24f), "Perm", ref perm);
-                    step.forcedHediffPermanent = perm;
-
-                    if (Widgets.ButtonText(new Rect(266f, ry5, 165f, 24f), string.IsNullOrEmpty(step.forcedTraitDefName) ? "Trait: None" : $"Trait: {step.forcedTraitDefName}"))
-                        OpenSimpleDefPicker("Pick Forced Trait", DefDatabase<TraitDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.defName, Category = "Trait" }).ToList(), e => step.forcedTraitDefName = e.Id);
-
                     bool dod = step.deathOnDowned;
-                    Widgets.CheckboxLabeled(new Rect(440f, ry5, 130f, 24f), "Death on down", ref dod);
+                    Widgets.CheckboxLabeled(new Rect(8f, ry5, 130f, 24f), "Death on down", ref dod);
                     step.deathOnDowned = dod;
 
                     bool nf = step.noFlee;
-                    Widgets.CheckboxLabeled(new Rect(576f, ry5, 84f, 24f), "No flee", ref nf);
+                    Widgets.CheckboxLabeled(new Rect(148f, ry5, 84f, 24f), "No flee", ref nf);
                     step.noFlee = nf;
+
+                    if (Widgets.ButtonText(new Rect(244f, ry5, 96f, 24f), "+ Hediff"))
+                    {
+                        if (step.forcedHediffs == null) step.forcedHediffs = new List<HediffModifierEntry>();
+                        step.forcedHediffs.Add(new HediffModifierEntry());
+                    }
+                    if (Widgets.ButtonText(new Rect(346f, ry5, 90f, 24f), "+ Trait"))
+                    {
+                        if (step.forcedTraits == null) step.forcedTraits = new List<string>();
+                        step.forcedTraits.Add("");
+                    }
+
+                    float my = ry5 + 30f;
+                    if (step.forcedHediffs != null)
+                    {
+                        for (int hIdx = 0; hIdx < step.forcedHediffs.Count; hIdx++)
+                        {
+                            var hm = step.forcedHediffs[hIdx];
+                            string hLabel = string.IsNullOrEmpty(hm.hediffDefName) ? "Pick hediff/implant..." : hm.hediffDefName;
+                            if (Widgets.ButtonText(new Rect(14f, my, 170f, 24f), hLabel))
+                                OpenSimpleDefPicker("Pick Hediff / Implant", DefDatabase<HediffDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Hediff" }).ToList(), e =>
+                                {
+                                    hm.hediffDefName = e.Id;
+                                    // Auto-detect default installable BodyPartDef if a RecipeDef targets one
+                                    hm.bodyPartDefName = "";
+                                    var hd = DefDatabase<HediffDef>.GetNamedSilentFail(e.Id);
+                                    if (hd != null)
+                                    {
+                                        var rec = DefDatabase<RecipeDef>.AllDefsListForReading.FirstOrDefault(r => r.addsHediff == hd && r.appliedOnFixedBodyParts != null && r.appliedOnFixedBodyParts.Count > 0);
+                                        if (rec != null) hm.bodyPartDefName = rec.appliedOnFixedBodyParts[0].defName;
+                                    }
+                                });
+
+                            string pLabel = string.IsNullOrEmpty(hm.bodyPartDefName) ? "Part: Auto" : $"Part: {hm.bodyPartDefName}";
+                            if (Widgets.ButtonText(new Rect(190f, my, 130f, 24f), pLabel))
+                                OpenSimpleDefPicker("Pick Body Part", DefDatabase<BodyPartDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "BodyPart" }).ToList(), e => hm.bodyPartDefName = e.Id);
+
+                            string sideLabel = hm.side == "left" ? "Side: Left" : hm.side == "right" ? "Side: Right" : hm.side == "both" ? "Side: Both" : "Side: L→R";
+                            if (Widgets.ButtonText(new Rect(326f, my, 92f, 24f), sideLabel))
+                                hm.side = hm.side == "auto" ? "left" : hm.side == "left" ? "right" : hm.side == "right" ? "both" : "auto";
+
+                            bool perm = hm.permanent;
+                            Widgets.CheckboxLabeled(new Rect(424f, my, 68f, 24f), "Perm", ref perm);
+                            hm.permanent = perm;
+
+                            if (Widgets.ButtonText(new Rect(498f, my, 28f, 24f), "×"))
+                            {
+                                step.forcedHediffs.RemoveAt(hIdx);
+                                break;
+                            }
+                            my += 28f;
+                        }
+                    }
+
+                    if (step.forcedTraits != null)
+                    {
+                        for (int tIdx = 0; tIdx < step.forcedTraits.Count; tIdx++)
+                        {
+                            int captured = tIdx;
+                            string tVal = step.forcedTraits[tIdx];
+                            if (Widgets.ButtonText(new Rect(14f, my, 220f, 24f), string.IsNullOrEmpty(tVal) ? "Pick trait..." : $"Trait: {tVal}"))
+                                OpenSimpleDefPicker("Pick Forced Trait", DefDatabase<TraitDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.defName, Category = "Trait" }).ToList(), e => step.forcedTraits[captured] = e.Id);
+                            if (Widgets.ButtonText(new Rect(240f, my, 28f, 24f), "×"))
+                            {
+                                step.forcedTraits.RemoveAt(tIdx);
+                                break;
+                            }
+                            my += 28f;
+                        }
+                    }
                 }
 
                 y += cardH + 8f;

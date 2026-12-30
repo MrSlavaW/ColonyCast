@@ -210,26 +210,48 @@ namespace ColonyCast.CustomEvents
                 return;
             }
 
-            var hediffDef = !string.IsNullOrEmpty(step.forcedHediffDefName) ? DefDatabase<HediffDef>.GetNamedSilentFail(step.forcedHediffDefName) : null;
-            var traitDef = !string.IsNullOrEmpty(step.forcedTraitDefName) ? DefDatabase<TraitDef>.GetNamedSilentFail(step.forcedTraitDefName) : null;
+            // Combine Phase 3 lists with legacy single fields for backward compatibility
+            var hediffEntries = new List<HediffModifierEntry>();
+            if (step.forcedHediffs != null) hediffEntries.AddRange(step.forcedHediffs);
+            if (!string.IsNullOrEmpty(step.forcedHediffDefName) && hediffEntries.All(h => h.hediffDefName != step.forcedHediffDefName))
+                hediffEntries.Add(new HediffModifierEntry { hediffDefName = step.forcedHediffDefName, permanent = step.forcedHediffPermanent });
+
+            var traitNames = new List<string>();
+            if (step.forcedTraits != null) traitNames.AddRange(step.forcedTraits.Where(t => !string.IsNullOrEmpty(t)));
+            if (!string.IsNullOrEmpty(step.forcedTraitDefName) && !traitNames.Contains(step.forcedTraitDefName))
+                traitNames.Add(step.forcedTraitDefName);
 
             foreach (var pawn in map.mapPawns.AllPawnsSpawned)
             {
                 if (before.Contains(pawn.thingIDNumber)) continue;
                 if (!pawn.HostileTo(Faction.OfPlayer)) continue;
 
-                if (hediffDef != null && pawn.health != null)
+                if (pawn.health != null)
                 {
-                    var h = pawn.health.AddHediff(hediffDef);
-                    if (step.forcedHediffPermanent && h != null)
+                    foreach (var entry in hediffEntries)
                     {
-                        var compDisappears = h.TryGetComp<HediffComp_Disappears>();
-                        if (compDisappears != null) compDisappears.ticksToDisappear = int.MaxValue / 2;
+                        if (entry == null || string.IsNullOrEmpty(entry.hediffDefName)) continue;
+                        var hediffDef = DefDatabase<HediffDef>.GetNamedSilentFail(entry.hediffDefName);
+                        if (hediffDef == null) continue;
+                        foreach (var part in ResolveTargetParts(pawn, hediffDef, entry.bodyPartDefName, entry.side))
+                        {
+                            var h = pawn.health.AddHediff(hediffDef, part);
+                            if (entry.permanent && h != null)
+                            {
+                                var compDisappears = h.TryGetComp<HediffComp_Disappears>();
+                                if (compDisappears != null) compDisappears.ticksToDisappear = int.MaxValue / 2;
+                            }
+                        }
                     }
                 }
-                if (traitDef != null && pawn.story?.traits != null && !pawn.story.traits.HasTrait(traitDef))
+                if (pawn.story?.traits != null)
                 {
-                    pawn.story.traits.GainTrait(new Trait(traitDef));
+                    foreach (var tName in traitNames)
+                    {
+                        var traitDef = DefDatabase<TraitDef>.GetNamedSilentFail(tName);
+                        if (traitDef != null && !pawn.story.traits.HasTrait(traitDef))
+                            pawn.story.traits.GainTrait(new Trait(traitDef));
+                    }
                 }
                 if (step.deathOnDowned || step.noFlee)
                 {
@@ -237,6 +259,85 @@ namespace ColonyCast.CustomEvents
                 }
                 activeCtx?.AddTrackedPawn(pawn, step.tag);
             }
+        }
+
+        // Automatically detects installable body parts from RecipeDef (preferring Left before Right for pairs),
+        // or returns [null] for whole-body effects like GoJuiceHigh / diseases.
+        private static List<BodyPartRecord> ResolveTargetParts(Pawn pawn, HediffDef hediffDef, string explicitPartDefName, string side)
+        {
+            var result = new List<BodyPartRecord>();
+            if (pawn?.health?.hediffSet == null) { result.Add(null); return result; }
+
+            var targetDefs = new List<BodyPartDef>();
+            if (!string.IsNullOrEmpty(explicitPartDefName))
+            {
+                var explicitDef = DefDatabase<BodyPartDef>.GetNamedSilentFail(explicitPartDefName);
+                if (explicitDef != null) targetDefs.Add(explicitDef);
+            }
+            else
+            {
+                foreach (var recipe in DefDatabase<RecipeDef>.AllDefsListForReading)
+                {
+                    if (recipe.addsHediff == hediffDef && recipe.appliedOnFixedBodyParts != null && recipe.appliedOnFixedBodyParts.Count > 0)
+                    {
+                        targetDefs.AddRange(recipe.appliedOnFixedBodyParts);
+                        break;
+                    }
+                }
+            }
+
+            if (targetDefs.Count == 0)
+            {
+                result.Add(null); // global/whole-body hediff
+                return result;
+            }
+
+            var candidates = pawn.health.hediffSet.GetNotMissingParts()
+                .Where(p => targetDefs.Contains(p.def))
+                .OrderBy(p =>
+                {
+                    string n = (p.customLabel ?? p.Label ?? p.def?.defName ?? "").ToLowerInvariant();
+                    if (n.Contains("left") || n.Contains("лев")) return 0;
+                    if (n.Contains("right") || n.Contains("прав")) return 1;
+                    return 2;
+                })
+                .ToList();
+
+            if (candidates.Count == 0)
+            {
+                result.Add(null);
+                return result;
+            }
+
+            string s = (side ?? "auto").ToLowerInvariant();
+            if (s == "left")
+            {
+                var left = candidates.FirstOrDefault(p =>
+                {
+                    string n = (p.customLabel ?? p.Label ?? "").ToLowerInvariant();
+                    return n.Contains("left") || n.Contains("лев");
+                });
+                result.Add(left ?? candidates[0]);
+            }
+            else if (s == "right")
+            {
+                var right = candidates.FirstOrDefault(p =>
+                {
+                    string n = (p.customLabel ?? p.Label ?? "").ToLowerInvariant();
+                    return n.Contains("right") || n.Contains("прав");
+                });
+                result.Add(right ?? candidates[0]);
+            }
+            else if (s == "both")
+            {
+                result.AddRange(candidates.Take(2));
+            }
+            else
+            {
+                // Auto: first available (Left before Right for paired parts)
+                result.Add(candidates[0]);
+            }
+            return result;
         }
     }
 }

@@ -116,6 +116,33 @@ namespace ColonyCast.CustomEvents
         PendingDropPool = 1
     }
 
+    public class HediffModifierEntry : IExposable
+    {
+        public string hediffDefName = "";
+        public bool permanent = true;
+        public string bodyPartDefName = ""; // empty = auto from RecipeDef
+        public string side = "auto";        // auto | left | right | both
+
+        public HediffModifierEntry Clone()
+        {
+            return new HediffModifierEntry
+            {
+                hediffDefName = hediffDefName,
+                permanent = permanent,
+                bodyPartDefName = bodyPartDefName,
+                side = side
+            };
+        }
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref hediffDefName, "hediffDefName", "");
+            Scribe_Values.Look(ref permanent, "permanent", true);
+            Scribe_Values.Look(ref bodyPartDefName, "bodyPartDefName", "");
+            Scribe_Values.Look(ref side, "side", "auto");
+        }
+    }
+
     public class CustomEventStep : IExposable
     {
         public CustomStepType type = CustomStepType.ExistingAction;
@@ -136,12 +163,14 @@ namespace ColonyCast.CustomEvents
         public string forcedHediffDefName = "";
         public bool forcedHediffPermanent = true;
         public string forcedTraitDefName = "";
+        public List<HediffModifierEntry> forcedHediffs = new List<HediffModifierEntry>();
+        public List<string> forcedTraits = new List<string>();
         public bool deathOnDowned = false;
         public bool noFlee = false;
 
         public CustomEventStep Clone()
         {
-            return new CustomEventStep
+            var clone = new CustomEventStep
             {
                 type = type,
                 targetDefName = targetDefName,
@@ -160,8 +189,15 @@ namespace ColonyCast.CustomEvents
                 forcedHediffPermanent = forcedHediffPermanent,
                 forcedTraitDefName = forcedTraitDefName,
                 deathOnDowned = deathOnDowned,
-                noFlee = noFlee
+                noFlee = noFlee,
+                forcedHediffs = new List<HediffModifierEntry>(),
+                forcedTraits = new List<string>()
             };
+            if (forcedHediffs != null)
+                foreach (var h in forcedHediffs) clone.forcedHediffs.Add(h.Clone());
+            if (forcedTraits != null)
+                foreach (var t in forcedTraits) clone.forcedTraits.Add(t);
+            return clone;
         }
 
         public void ExposeData()
@@ -182,10 +218,14 @@ namespace ColonyCast.CustomEvents
             Scribe_Values.Look(ref forcedHediffDefName, "forcedHediffDefName", "");
             Scribe_Values.Look(ref forcedHediffPermanent, "forcedHediffPermanent", true);
             Scribe_Values.Look(ref forcedTraitDefName, "forcedTraitDefName", "");
+            Scribe_Collections.Look(ref forcedHediffs, "forcedHediffs", LookMode.Deep);
+            Scribe_Collections.Look(ref forcedTraits, "forcedTraits", LookMode.Value);
             Scribe_Values.Look(ref deathOnDowned, "deathOnDowned", false);
             Scribe_Values.Look(ref noFlee, "noFlee", false);
             if (amount == null) amount = new ScaledValue();
             if (durationDays == null) durationDays = new ScaledValue();
+            if (forcedHediffs == null) forcedHediffs = new List<HediffModifierEntry>();
+            if (forcedTraits == null) forcedTraits = new List<string>();
         }
     }
 
