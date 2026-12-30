@@ -361,7 +361,9 @@ window.ColonyCastUI = (function () {
       }
     }
     function overLimit(qty) {
-      return purchasesRemaining != null && qty > purchasesRemaining;
+      if (purchasesRemaining == null || purchaseLimitMode === 'off') return false;
+      var needed = purchaseLimitMode === 'drop' ? 1 : qty;
+      return needed > purchasesRemaining;
     }
 
     var favHashes = loadFavouriteHashes();
