@@ -21,6 +21,7 @@ namespace ColonyCast
 
         private Section section = Section.Colonists;
         private Vector2 scrollPos = Vector2.zero;
+        private Vector2 settingsScrollPos = Vector2.zero;
         private string selectedThingId;
         private string raffleFeedbackThingId;
         private string raffleFeedbackText;
@@ -99,14 +100,15 @@ namespace ColonyCast
 
         private void DrawSettings(Rect inRect)
         {
-            // Pairing hint (moved here from the removed Connection section).
-            Widgets.Label(new Rect(inRect.x, inRect.y, inRect.width, 44f),
+            // Scrollable wrapper so extra rows (Grant silver, Base limit, etc.) never clip off-screen.
+            Rect viewRect = new Rect(0f, 0f, inRect.width - 18f, Math.Max(inRect.height, 640f));
+            Widgets.BeginScrollView(inRect, ref settingsScrollPos, viewRect);
+            Widgets.Label(new Rect(0f, 0f, viewRect.width, 44f),
                 "Pairing: open the ColonyCast extension configuration page on your Twitch channel, " +
                 "copy the secret there and paste it into the Secret field below.");
-            // Reuse the Mod settings page content (status/secret/URL/loyalty/silver),
-            // starting below the pairing hint.
-            var shifted = new Rect(inRect.x, inRect.y + 40f, inRect.width, inRect.height);
+            var shifted = new Rect(0f, 44f, viewRect.width, viewRect.height - 44f);
             settingsPage.DoWindowContents(shifted);
+            Widgets.EndScrollView();
         }
 
         private void DrawColonists(Rect inRect)
