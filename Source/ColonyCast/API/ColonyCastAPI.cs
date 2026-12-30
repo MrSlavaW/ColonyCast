@@ -526,6 +526,12 @@ namespace ColonyCast
                 }
             });
         }
+
+        public static bool GrantViewerSilver(string buyerKey, int amount)
+        {
+            if (string.IsNullOrEmpty(buyerKey) || amount <= 0) return false;
+            return RefundSilver(buyerKey, amount, 0);
+        }
     }
 
     public class ChannelPointsStatusResponse

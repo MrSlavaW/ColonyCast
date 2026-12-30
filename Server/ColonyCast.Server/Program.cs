@@ -3302,6 +3302,17 @@ public sealed class ChannelState
                     (var f, hash, amount) = Lookup("SELECT action_hash, amount FROM channel_points_rewards WHERE channel_id = $cid AND lower(title) = lower($v) LIMIT 1", title!.Trim());
             }
             if (hash == null) return (false, "no_mapping_for_reward", null);
+            // Special instant Channel Points -> Silver Store conversion ("silver:<amount>")
+            if (hash.StartsWith("silver:", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!long.TryParse(hash.Substring("silver:".Length), out var silverAmount) || silverAmount <= 0)
+                    return (false, "invalid_silver_amount", hash);
+                string identity = !string.IsNullOrWhiteSpace(userId) ? userId!.Trim() : "";
+                if (string.IsNullOrEmpty(identity)) return (false, "missing_user_id", hash);
+                Grant("U" + identity.TrimStart('U', 'u'), Math.Min(silverAmount, 10_000_000), ResolveColony(null));
+                return (true, $"granted:{silverAmount}", hash);
+            }
+
             if (!_valid.ContainsKey(hash)) return (false, "unknown_item", hash);
             string by = !string.IsNullOrWhiteSpace(displayName) ? displayName!
                 : !string.IsNullOrWhiteSpace(userLogin) ? userLogin!

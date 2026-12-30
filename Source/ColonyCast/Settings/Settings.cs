@@ -27,6 +27,10 @@ namespace ColonyCast
         string silverBuffer;
         string limitBuffer;
         string baseLimitBuffer;
+        int grantSilverAmount = 500;
+        string grantSilverBuffer;
+        string grantViewerKey = "";
+        string grantViewerLabel = "";
 
         public static int silverAwardPoints = -1;
 
@@ -167,6 +171,50 @@ namespace ColonyCast
             if (Widgets.ButtonText(new Rect(fieldX + 90f, y - 2f, 170f, 26f), "Update on Server"))
             {
                 ColonyCastAPI.PostConfig();
+            }
+            y += 34f;
+
+            // Quick manual silver grant to a known viewer
+            Widgets.Label(new Rect(rect.x, y, labelW, 24f), "Grant silver:");
+            string pickViewerText = string.IsNullOrEmpty(grantViewerLabel) ? "Pick viewer..." : grantViewerLabel;
+            if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 190f, 26f), pickViewerText))
+            {
+                var opts = new List<FloatMenuOption>();
+                var seen = new HashSet<string>();
+                var reg = ColonistRegistryComponent.Get();
+                if (reg?.bindings != null)
+                {
+                    foreach (var b in reg.bindings.Values)
+                    {
+                        string key = !string.IsNullOrEmpty(b.opaqueId) ? b.opaqueId : (!string.IsNullOrEmpty(b.userId) ? "U" + b.userId : "");
+                        if (string.IsNullOrEmpty(key) || !seen.Add(key)) continue;
+                        string label = !string.IsNullOrEmpty(b.displayName) ? $"{b.displayName} ({key})" : key;
+                        opts.Add(new FloatMenuOption(label, () => { grantViewerKey = key; grantViewerLabel = label; }));
+                    }
+                }
+                if (reg?.balances != null)
+                {
+                    foreach (var kv in reg.balances)
+                    {
+                        if (string.IsNullOrEmpty(kv.Key) || !seen.Add(kv.Key)) continue;
+                        string label = $"{kv.Key} ({kv.Value} ag)";
+                        string capKey = kv.Key;
+                        opts.Add(new FloatMenuOption(label, () => { grantViewerKey = capKey; grantViewerLabel = label; }));
+                    }
+                }
+                if (opts.Count == 0)
+                    opts.Add(new FloatMenuOption("No viewers synced yet", null));
+                Find.WindowStack.Add(new FloatMenu(opts));
+            }
+            if (grantSilverBuffer == null) grantSilverBuffer = grantSilverAmount.ToString();
+            Widgets.TextFieldNumeric(new Rect(fieldX + 200f, y, 80f, 26f), ref grantSilverAmount, ref grantSilverBuffer, 1);
+            if (Widgets.ButtonText(new Rect(fieldX + 290f, y - 2f, 100f, 26f), "Grant"))
+            {
+                if (!string.IsNullOrEmpty(grantViewerKey) && grantSilverAmount > 0)
+                {
+                    bool ok = ColonyCastAPI.GrantViewerSilver(grantViewerKey, grantSilverAmount);
+                    Messages.Message(ok ? $"Granted {grantSilverAmount} silver to {grantViewerLabel}." : "Failed to grant silver.", ok ? MessageTypeDefOf.PositiveEvent : MessageTypeDefOf.RejectInput, false);
+                }
             }
             y += 34f;
 
