@@ -30,6 +30,15 @@ namespace ColonyCast
             .Concat(GenerateUntameAnimalActions.GenerateUntameAnimalDefActions())
             .ToList();
 
+            if (ColonyCastSettings.customEvents != null)
+            {
+                foreach (var ev in ColonyCastSettings.customEvents)
+                {
+                    if (ev != null && !string.IsNullOrEmpty(ev.id))
+                        actionList.Add(new CustomEvents.CustomEventAction(ev));
+                }
+            }
+
             return actionList;
         }
 

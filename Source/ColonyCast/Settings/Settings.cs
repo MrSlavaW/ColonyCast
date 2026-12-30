@@ -42,6 +42,9 @@ namespace ColonyCast
         // pushed to the server on startup.
         public static List<CommandOption> storedOptions;
 
+        // Streamer-created combo/scaled events (Phase 1+ Custom Events Builder).
+        public static List<CustomEvents.CustomEventDef> customEvents = new List<CustomEvents.CustomEventDef>();
+
         public override void ExposeData()
         {
             base.ExposeData();
@@ -55,6 +58,8 @@ namespace ColonyCast
             Scribe_Values.Look(ref purchaseStreamStartMode, "purchaseStreamStartMode", "reset");
             Scribe_Collections.Look(ref storedOptions, "commandOptions", LookMode.Deep);
             if (storedOptions == null) storedOptions = new List<CommandOption>();
+            Scribe_Collections.Look(ref customEvents, "customEvents", LookMode.Deep);
+            if (customEvents == null) customEvents = new List<CustomEvents.CustomEventDef>();
 
         }
 
@@ -138,6 +143,12 @@ namespace ColonyCast
                 if (Widgets.ButtonText(new Rect(fieldX + 160f, y - 2f, 130f, 26f), "Reset prices"))
                 {
                     var window = new ResetCommandOptionsModal();
+                    Find.WindowStack.TryRemove(window.GetType());
+                    Find.WindowStack.Add(window);
+                }
+                if (Widgets.ButtonText(new Rect(fieldX + 300f, y - 2f, 140f, 26f), "Custom events"))
+                {
+                    var window = new CustomEvents.CustomEventsWindow();
                     Find.WindowStack.TryRemove(window.GetType());
                     Find.WindowStack.Add(window);
                 }

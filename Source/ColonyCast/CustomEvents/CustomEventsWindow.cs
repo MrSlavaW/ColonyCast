@@ -1,0 +1,487 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using RimWorld;
+using UnityEngine;
+using Verse;
+
+namespace ColonyCast.CustomEvents
+{
+    public class CustomEventsWindow : Window
+    {
+        private List<CustomEventDef> workingEvents = new List<CustomEventDef>();
+        private int selectedIndex = -1;
+        private Vector2 listScroll = Vector2.zero;
+        private Vector2 editorScroll = Vector2.zero;
+        private string listSearch = "";
+
+        private Dictionary<string, string> numBuffers = new Dictionary<string, string>();
+
+        public override Vector2 InitialSize => new Vector2(1080f, 700f);
+
+        public CustomEventsWindow()
+        {
+            doCloseX = true;
+            forcePause = true;
+            absorbInputAroundWindow = true;
+            ReloadFromSettings();
+        }
+
+        private void ReloadFromSettings()
+        {
+            workingEvents = new List<CustomEventDef>();
+            if (ColonyCastSettings.customEvents != null)
+            {
+                foreach (var e in ColonyCastSettings.customEvents)
+                {
+                    if (e != null) workingEvents.Add(e.Clone());
+                }
+            }
+            selectedIndex = workingEvents.Count > 0 ? 0 : -1;
+            numBuffers.Clear();
+        }
+
+        private void SaveAndSync()
+        {
+            ColonyCastSettings.customEvents = workingEvents.Select(e => e.Clone()).ToList();
+            LoadedModManager.GetMod<ColonyCastMod>()?.WriteSettings();
+
+            var payload = ActionList.ActionListToApi();
+            if (ColonyCastSettings.initialiseSuccessful)
+            {
+                ColonyCastAPI.PostValidCommands(payload);
+                var opts = workingEvents.Select(e => new CommandOption
+                {
+                    actionHash = e.ActionHash,
+                    costSilverStore = e.costSilverStore,
+                    localCooldownMs = e.localCooldownMs,
+                    globalCooldownMs = e.globalCooldownMs,
+                    storeEnabled = e.storeEnabled
+                }).ToList();
+                if (opts.Count > 0)
+                    ColonyCastAPI.PostUpdatedCommandOptions(new CommandOptionList { commandOptions = opts });
+            }
+        }
+
+        public override void DoWindowContents(Rect inRect)
+        {
+            float bottomH = 38f;
+            float leftW = 260f;
+            float gap = 12f;
+
+            // Header
+            Text.Font = GameFont.Medium;
+            Widgets.Label(new Rect(0f, 0f, 400f, 30f), "<b>Custom Events</b> Builder");
+            Text.Font = GameFont.Small;
+
+            float topY = 36f;
+            float bodyH = inRect.height - topY - bottomH - 6f;
+
+            // Left panel: event list
+            Rect leftRect = new Rect(0f, topY, leftW, bodyH);
+            DrawEventList(leftRect);
+
+            // Right panel: editor
+            Rect rightRect = new Rect(leftW + gap, topY, inRect.width - leftW - gap, bodyH);
+            Widgets.DrawBoxSolid(rightRect, new Color(1f, 1f, 1f, 0.03f));
+            if (selectedIndex >= 0 && selectedIndex < workingEvents.Count)
+                DrawEditor(rightRect.ContractedBy(8f), workingEvents[selectedIndex]);
+            else
+            {
+                Text.Anchor = TextAnchor.MiddleCenter;
+                Widgets.Label(rightRect, "Click '+ New' to create a custom event.");
+                Text.Anchor = TextAnchor.UpperLeft;
+            }
+
+            // Bottom toolbar
+            float by = inRect.height - bottomH + 4f;
+            DrawBottomBar(new Rect(0f, by, inRect.width, 30f));
+        }
+
+        private void DrawEventList(Rect rect)
+        {
+            float y = rect.y;
+            if (Widgets.ButtonText(new Rect(rect.x, y, 86f, 26f), "+ New"))
+            {
+                var ev = new CustomEventDef { name = $"Event #{workingEvents.Count + 1}" };
+                workingEvents.Add(ev);
+                selectedIndex = workingEvents.Count - 1;
+            }
+            listSearch = Widgets.TextField(new Rect(rect.x + 92f, y, rect.width - 92f, 26f), listSearch ?? "");
+            y += 32f;
+
+            string q = (listSearch ?? "").Trim().ToLowerInvariant();
+            Rect outRect = new Rect(rect.x, y, rect.width, rect.height - 32f);
+            float rowH = 44f;
+            Rect viewRect = new Rect(0f, 0f, outRect.width - 16f, Math.Max(outRect.height, workingEvents.Count * rowH));
+            Widgets.BeginScrollView(outRect, ref listScroll, viewRect);
+            float ry = 0f;
+            for (int i = 0; i < workingEvents.Count; i++)
+            {
+                var ev = workingEvents[i];
+                if (!string.IsNullOrEmpty(q) && !(ev.name ?? "").ToLowerInvariant().Contains(q)) continue;
+                Rect row = new Rect(0f, ry, viewRect.width, rowH - 4f);
+                bool active = i == selectedIndex;
+                var prev = GUI.color;
+                if (active)
+                {
+                    Widgets.DrawBoxSolid(row, new Color(0.24f, 0.55f, 0.30f, 0.45f));
+                    GUI.color = new Color(0.45f, 0.85f, 0.55f, 0.85f);
+                    Widgets.DrawBox(row);
+                    GUI.color = Color.white;
+                }
+                else
+                {
+                    Widgets.DrawBoxSolid(row, new Color(1f, 1f, 1f, 0.03f));
+                    if (Mouse.IsOver(row)) Widgets.DrawHighlight(row);
+                }
+
+                bool en = ev.storeEnabled;
+                Widgets.Checkbox(new Vector2(6f, ry + 10f), ref en, 20f);
+                ev.storeEnabled = en;
+                Widgets.Label(new Rect(32f, ry + 4f, viewRect.width - 38f, 19f), ev.name ?? "Unnamed");
+                GUI.color = new Color(0.72f, 0.78f, 0.84f);
+                Widgets.Label(new Rect(32f, ry + 21f, viewRect.width - 38f, 16f), $"{ev.steps?.Count ?? 0} step(s) · {ev.costSilverStore} ag");
+                GUI.color = prev;
+
+                if (Widgets.ButtonInvisible(new Rect(28f, ry, viewRect.width - 28f, rowH - 4f)))
+                    selectedIndex = i;
+                ry += rowH;
+            }
+            Widgets.EndScrollView();
+        }
+
+        private void DrawEditor(Rect rect, CustomEventDef ev)
+        {
+            float contentW = rect.width - 20f;
+            float stepsH = 0f;
+            if (ev.steps != null)
+            {
+                foreach (var s in ev.steps)
+                    stepsH += s.type == CustomStepType.Raid ? 182f : 116f;
+            }
+            float estH = 320f + stepsH + 220f;
+            Rect viewRect = new Rect(0f, 0f, contentW, Math.Max(rect.height, estH));
+            Widgets.BeginScrollView(rect, ref editorScroll, viewRect);
+
+            float y = 0f;
+            Widgets.Label(new Rect(0f, y, contentW, 22f), "<b>1. General & Economy</b>");
+            y += 26f;
+
+            ev.name = LabeledText(0f, ref y, contentW, "Name:", ev.name);
+            ev.description = LabeledText(0f, ref y, contentW, "Description:", ev.description);
+
+            // Category / Price / CDs
+            Widgets.Label(new Rect(0f, y + 3f, 80f, 22f), "Category:");
+            ev.category = Widgets.TextField(new Rect(82f, y, 120f, 24f), ev.category ?? "Custom");
+            Widgets.Label(new Rect(216f, y + 3f, 50f, 22f), "Price:");
+            IntField(new Rect(266f, y, 80f, 24f), ev.id + "_price", ref ev.costSilverStore, 0);
+            int lCd = ev.localCooldownMs / 1000;
+            Widgets.Label(new Rect(358f, y + 3f, 65f, 22f), "Local CD:");
+            IntField(new Rect(424f, y, 60f, 24f), ev.id + "_lcd", ref lCd, 0);
+            ev.localCooldownMs = lCd * 1000;
+            int gCd = ev.globalCooldownMs / 1000;
+            Widgets.Label(new Rect(496f, y + 3f, 70f, 22f), "Global CD:");
+            IntField(new Rect(568f, y, 60f, 24f), ev.id + "_gcd", ref gCd, 0);
+            ev.globalCooldownMs = gCd * 1000;
+            y += 38f;
+            GUI.color = new Color(1f, 1f, 1f, 0.22f);
+            Widgets.DrawLineHorizontal(0f, y, contentW);
+            GUI.color = Color.white;
+            y += 12f;
+
+            // Notification
+            Widgets.Label(new Rect(0f, y, contentW, 22f), "<b>2. Notification (optional, supports {buyer}, {eventName}, {colonistCount})</b>");
+            y += 26f;
+            ev.letterTitle = LabeledText(0f, ref y, contentW, "Letter title:", ev.letterTitle);
+            ev.letterText = LabeledText(0f, ref y, contentW, "Letter text:", ev.letterText);
+            y += 10f;
+            GUI.color = new Color(1f, 1f, 1f, 0.22f);
+            Widgets.DrawLineHorizontal(0f, y, contentW);
+            GUI.color = Color.white;
+            y += 12f;
+
+            // Steps
+            Widgets.Label(new Rect(0f, y, 200f, 22f), $"<b>3. Steps ({ev.steps.Count})</b>");
+            if (Widgets.ButtonText(new Rect(200f, y - 2f, 120f, 24f), "+ Existing Action"))
+                ev.steps.Add(new CustomEventStep { type = CustomStepType.ExistingAction });
+            if (Widgets.ButtonText(new Rect(326f, y - 2f, 84f, 24f), "+ Item"))
+                ev.steps.Add(new CustomEventStep { type = CustomStepType.Item });
+            if (Widgets.ButtonText(new Rect(416f, y - 2f, 102f, 24f), "+ Condition"))
+                ev.steps.Add(new CustomEventStep { type = CustomStepType.Condition });
+            if (Widgets.ButtonText(new Rect(524f, y - 2f, 84f, 24f), "+ Raid"))
+                ev.steps.Add(new CustomEventStep { type = CustomStepType.Raid, amount = new ScaledValue { mode = ScaleMode.ThreatPointsScale, value = 1f } });
+            y += 32f;
+
+            Map currentMap = Find.CurrentMap;
+            for (int i = 0; i < ev.steps.Count; i++)
+            {
+                var step = ev.steps[i];
+                bool isRaid = step.type == CustomStepType.Raid;
+                float cardH = isRaid ? 172f : 108f;
+                Rect card = new Rect(0f, y, contentW, cardH);
+                Widgets.DrawBoxSolid(card, new Color(1f, 1f, 1f, 0.05f));
+                Widgets.DrawBox(card);
+
+                // Row 1: type, target picker, order, delete
+                string shortType = step.type == CustomStepType.ExistingAction ? "Action" : step.type.ToString();
+                Widgets.Label(new Rect(8f, y + 6f, 108f, 22f), $"<b>#{i + 1} {shortType}</b>");
+                if (isRaid)
+                {
+                    Widgets.Label(new Rect(122f, y + 6f, contentW - 236f, 22f), "Hostile Raid (ThreatPoints + modifiers)");
+                }
+                else
+                {
+                    string pickLabel = string.IsNullOrEmpty(step.targetLabel) ? (string.IsNullOrEmpty(step.targetDefName) ? "Pick target..." : step.targetDefName) : step.targetLabel;
+                    if (Widgets.ButtonText(new Rect(122f, y + 4f, contentW - 236f, 24f), pickLabel))
+                        OpenStepPicker(step);
+                }
+
+                if (Widgets.ButtonText(new Rect(contentW - 108f, y + 4f, 30f, 24f), "▲") && i > 0)
+                {
+                    var tmp = ev.steps[i - 1]; ev.steps[i - 1] = step; ev.steps[i] = tmp;
+                }
+                if (Widgets.ButtonText(new Rect(contentW - 74f, y + 4f, 30f, 24f), "▼") && i < ev.steps.Count - 1)
+                {
+                    var tmp = ev.steps[i + 1]; ev.steps[i + 1] = step; ev.steps[i] = tmp;
+                }
+                if (Widgets.ButtonText(new Rect(contentW - 40f, y + 4f, 32f, 24f), "×"))
+                {
+                    ev.steps.RemoveAt(i);
+                    break;
+                }
+
+                // Row 2: ScaledValue (Amount / Duration / Threat Points)
+                ScaledValue sv = step.type == CustomStepType.Condition ? step.durationDays : step.amount;
+                string svLabel = step.type == CustomStepType.Condition ? "Days:" : isRaid ? "Points:" : "Amount:";
+                Widgets.Label(new Rect(8f, y + 38f, 58f, 22f), svLabel);
+                if (Widgets.ButtonText(new Rect(66f, y + 36f, 130f, 24f), sv.mode.ToString()))
+                {
+                    var modes = (ScaleMode[])Enum.GetValues(typeof(ScaleMode));
+                    var opts = modes.Select(m => new FloatMenuOption(m.ToString(), () => sv.mode = m)).ToList();
+                    Find.WindowStack.Add(new FloatMenu(opts));
+                }
+                FloatField(new Rect(202f, y + 36f, 64f, 24f), $"{ev.id}_{i}_val", ref sv.value);
+                if (sv.mode == ScaleMode.RandomRange)
+                {
+                    Widgets.Label(new Rect(270f, y + 38f, 16f, 22f), "..");
+                    FloatField(new Rect(286f, y + 36f, 64f, 24f), $"{ev.id}_{i}_max", ref sv.maxValue);
+                }
+                float preview = sv.EvaluateFloat(currentMap, true);
+                bool warn = (step.type == CustomStepType.Item && preview > CustomEventExecutor.WarnItemsThreshold)
+                         || (step.type == CustomStepType.Condition && !step.untilEventEnd && preview > CustomEventExecutor.WarnDurationDaysThreshold);
+                var prevC = GUI.color;
+                GUI.color = warn ? new Color(1f, 0.78f, 0.25f) : new Color(0.65f, 0.90f, 0.70f);
+                Widgets.Label(new Rect(360f, y + 38f, 180f, 22f),
+                    step.type == CustomStepType.Condition && step.untilEventEnd ? "→ until event end" :
+                    (warn ? $"→ {preview:0.#} (HIGH!)" : $"→ now: {preview:0.#}"));
+                GUI.color = prevC;
+
+                if (step.type == CustomStepType.Condition)
+                {
+                    bool untilEnd = step.untilEventEnd;
+                    Widgets.CheckboxLabeled(new Rect(550f, y + 36f, 110f, 24f), "Until end", ref untilEnd);
+                    step.untilEventEnd = untilEnd;
+                }
+
+                // Row 3: Delivery / Delay / Chance / Tag
+                float rx3 = 8f;
+                if (step.type == CustomStepType.Item)
+                {
+                    if (Widgets.ButtonText(new Rect(rx3, y + 70f, 136f, 24f), step.delivery == ItemDeliveryMode.PendingDropPool ? "To: Drops Pool" : "To: Drop Pod"))
+                        step.delivery = step.delivery == ItemDeliveryMode.DropPod ? ItemDeliveryMode.PendingDropPool : ItemDeliveryMode.DropPod;
+                    rx3 += 148f;
+                }
+                Widgets.Label(new Rect(rx3, y + 72f, 64f, 22f), "Delay (s):");
+                IntField(new Rect(rx3 + 66f, y + 70f, 54f, 24f), $"{ev.id}_{i}_del", ref step.delaySeconds, 0);
+                rx3 += 132f;
+                Widgets.Label(new Rect(rx3, y + 72f, 68f, 22f), "Chance %:");
+                IntField(new Rect(rx3 + 70f, y + 70f, 48f, 24f), $"{ev.id}_{i}_ch", ref step.chancePct, 1);
+                if (step.chancePct > 100) step.chancePct = 100;
+                rx3 += 130f;
+                Widgets.Label(new Rect(rx3, y + 72f, 36f, 22f), "Tag:");
+                step.tag = Widgets.TextField(new Rect(rx3 + 38f, y + 70f, 130f, 24f), step.tag ?? "");
+
+                // Raid modifier rows
+                if (isRaid)
+                {
+                    float ry4 = y + 104f;
+                    if (Widgets.ButtonText(new Rect(8f, ry4, 175f, 24f), string.IsNullOrEmpty(step.raidStrategyDefName) ? "Strategy: Auto" : $"Strat: {step.raidStrategyDefName}"))
+                        OpenSimpleDefPicker("Pick Raid Strategy", DefDatabase<RaidStrategyDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Strategy" }).ToList(), e => step.raidStrategyDefName = e.Id);
+                    if (Widgets.ButtonText(new Rect(189f, ry4, 175f, 24f), string.IsNullOrEmpty(step.arrivalModeDefName) ? "Arrival: Auto" : $"Arr: {step.arrivalModeDefName}"))
+                        OpenSimpleDefPicker("Pick Arrival Mode", DefDatabase<PawnsArrivalModeDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Arrival" }).ToList(), e => step.arrivalModeDefName = e.Id);
+                    if (Widgets.ButtonText(new Rect(370f, ry4, 185f, 24f), string.IsNullOrEmpty(step.factionDefName) ? "Faction: Any hostile" : $"Fac: {step.factionDefName}"))
+                        OpenSimpleDefPicker("Pick Hostile Faction", DefDatabase<FactionDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Faction" }).ToList(), e => step.factionDefName = e.Id);
+
+                    float ry5 = y + 136f;
+                    if (Widgets.ButtonText(new Rect(8f, ry5, 175f, 24f), string.IsNullOrEmpty(step.forcedHediffDefName) ? "Hediff: None" : $"Hediff: {step.forcedHediffDefName}"))
+                        OpenSimpleDefPicker("Pick Forced Hediff", DefDatabase<HediffDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Hediff" }).ToList(), e => step.forcedHediffDefName = e.Id);
+                    bool perm = step.forcedHediffPermanent;
+                    Widgets.CheckboxLabeled(new Rect(189f, ry5, 72f, 24f), "Perm", ref perm);
+                    step.forcedHediffPermanent = perm;
+
+                    if (Widgets.ButtonText(new Rect(266f, ry5, 165f, 24f), string.IsNullOrEmpty(step.forcedTraitDefName) ? "Trait: None" : $"Trait: {step.forcedTraitDefName}"))
+                        OpenSimpleDefPicker("Pick Forced Trait", DefDatabase<TraitDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.defName, Category = "Trait" }).ToList(), e => step.forcedTraitDefName = e.Id);
+
+                    bool dod = step.deathOnDowned;
+                    Widgets.CheckboxLabeled(new Rect(440f, ry5, 130f, 24f), "Death on down", ref dod);
+                    step.deathOnDowned = dod;
+
+                    bool nf = step.noFlee;
+                    Widgets.CheckboxLabeled(new Rect(576f, ry5, 84f, 24f), "No flee", ref nf);
+                    step.noFlee = nf;
+                }
+
+                y += cardH + 8f;
+            }
+
+            // Section 4: End Condition & On End
+            y += 10f;
+            GUI.color = new Color(1f, 1f, 1f, 0.22f);
+            Widgets.DrawLineHorizontal(0f, y, contentW);
+            GUI.color = Color.white;
+            y += 12f;
+
+            Widgets.Label(new Rect(0f, y, contentW, 22f), "<b>4. End Condition & On End</b>");
+            y += 26f;
+
+            Widgets.Label(new Rect(0f, y + 3f, 110f, 22f), "End condition:");
+            if (Widgets.ButtonText(new Rect(112f, y, 220f, 24f), ev.endCondition.ToString()))
+            {
+                var ecValues = (EndConditionType[])Enum.GetValues(typeof(EndConditionType));
+                Find.WindowStack.Add(new FloatMenu(ecValues.Select(m => new FloatMenuOption(m.ToString(), () => ev.endCondition = m)).ToList()));
+            }
+            if (ev.endCondition != EndConditionType.Immediate)
+            {
+                Widgets.Label(new Rect(344f, y + 3f, 70f, 22f), "Max days:");
+                FloatField(new Rect(416f, y, 56f, 24f), ev.id + "_maxd", ref ev.maxDurationDays);
+                y += 30f;
+
+                if (ev.endCondition == EndConditionType.AfterDuration)
+                {
+                    Widgets.Label(new Rect(0f, y + 3f, 110f, 22f), "Duration (days):");
+                    FloatField(new Rect(112f, y, 64f, 24f), ev.id + "_dur", ref ev.endDurationDays);
+                }
+                else if (ev.endCondition == EndConditionType.UntilTaggedPawnsNeutralized || ev.endCondition == EndConditionType.UntilTaggedConditionEnds)
+                {
+                    Widgets.Label(new Rect(0f, y + 3f, 110f, 22f), "Watch tag:");
+                    ev.endConditionTag = Widgets.TextField(new Rect(112f, y, 140f, 24f), ev.endConditionTag ?? "");
+                }
+
+                Widgets.Label(new Rect(270f, y + 3f, 140f, 22f), "Remove cond. tag:");
+                ev.removeConditionTag = Widgets.TextField(new Rect(416f, y, 140f, 24f), ev.removeConditionTag ?? "");
+                y += 30f;
+
+                ev.endLetterTitle = LabeledText(0f, ref y, contentW, "End title:", ev.endLetterTitle);
+                ev.endLetterText = LabeledText(0f, ref y, contentW, "End text:", ev.endLetterText);
+            }
+
+            Widgets.EndScrollView();
+        }
+
+        private void OpenSimpleDefPicker(string title, List<DefPickerEntry> entries, Action<DefPickerEntry> onPick)
+        {
+            var sorted = entries.OrderBy(e => e.Label).ToList();
+            sorted.Insert(0, new DefPickerEntry { Id = "", Label = "(None / Auto)", Category = "Clear" });
+            Find.WindowStack.Add(new DefPickerWindow(title, sorted, onPick));
+        }
+
+        private void OpenStepPicker(CustomEventStep step)
+        {
+            if (step.type == CustomStepType.ExistingAction)
+            {
+                if (ActionList.actionList == null) ActionList.GenerateActionLookup();
+                var entries = ActionList.actionList
+                    .Where(a => a != null && !(a is CustomEventAction))
+                    .Select(a => new DefPickerEntry { Id = a.ActionHash ?? a.GenerateActionHash(), Label = a.Name, Category = a.Category })
+                    .OrderBy(e => e.Label)
+                    .ToList();
+                Find.WindowStack.Add(new DefPickerWindow("Pick Action", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+            }
+            else if (step.type == CustomStepType.Item)
+            {
+                var entries = DefDatabase<ThingDef>.AllDefsListForReading
+                    .Where(d => d.category == ThingCategory.Item)
+                    .Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = d.thingCategories?.FirstOrDefault()?.defName ?? "Item", IconDef = d })
+                    .OrderBy(e => e.Label)
+                    .ToList();
+                Find.WindowStack.Add(new DefPickerWindow("Pick Item (ThingDef)", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+            }
+            else if (step.type == CustomStepType.Condition)
+            {
+                var entries = DefDatabase<GameConditionDef>.AllDefsListForReading
+                    .Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "GameCondition" })
+                    .OrderBy(e => e.Label)
+                    .ToList();
+                Find.WindowStack.Add(new DefPickerWindow("Pick Condition", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+            }
+        }
+
+        private void DrawBottomBar(Rect rect)
+        {
+            float x = rect.x;
+            bool hasSel = selectedIndex >= 0 && selectedIndex < workingEvents.Count;
+            if (hasSel && Widgets.ButtonText(new Rect(x, rect.y, 82f, 28f), "Delete"))
+            {
+                workingEvents.RemoveAt(selectedIndex);
+                selectedIndex = workingEvents.Count > 0 ? Math.Min(selectedIndex, workingEvents.Count - 1) : -1;
+            }
+            x += 90f;
+            if (hasSel && Widgets.ButtonText(new Rect(x, rect.y, 86f, 28f), "Duplicate"))
+            {
+                var dup = workingEvents[selectedIndex].Clone();
+                dup.id = Guid.NewGuid().ToString("N").Substring(0, 8);
+                dup.name += " (copy)";
+                workingEvents.Add(dup);
+                selectedIndex = workingEvents.Count - 1;
+            }
+            x += 94f;
+            var scheduler = CustomEventScheduler.Get();
+            int activeCount = scheduler?.ActiveCount ?? 0;
+            if (Widgets.ButtonText(new Rect(x, rect.y, 130f, 28f), $"Stop active ({activeCount})"))
+                scheduler?.StopAll();
+
+            // Right-aligned actions
+            float rx = rect.xMax;
+            rx -= 130f;
+            if (Widgets.ButtonText(new Rect(rx, rect.y, 130f, 28f), "Save & Sync"))
+                SaveAndSync();
+            rx -= 100f;
+            if (Widgets.ButtonText(new Rect(rx, rect.y, 92f, 28f), "Revert"))
+                ReloadFromSettings();
+            rx -= 100f;
+            bool canTest = hasSel && Find.CurrentMap != null;
+            if (canTest && Widgets.ButtonText(new Rect(rx, rect.y, 92f, 28f), "Test now"))
+                CustomEventExecutor.TriggerEvent(workingEvents[selectedIndex], 1, "Test");
+            else if (!canTest)
+            {
+                GUI.color = Color.gray;
+                Widgets.ButtonText(new Rect(rx, rect.y, 92f, 28f), "Test now", true, false, Color.gray);
+                GUI.color = Color.white;
+            }
+        }
+
+        private string LabeledText(float x, ref float y, float width, string label, string val)
+        {
+            Widgets.Label(new Rect(x, y + 3f, 96f, 22f), label);
+            string res = Widgets.TextField(new Rect(x + 98f, y, width - 98f, 24f), val ?? "");
+            y += 28f;
+            return res;
+        }
+
+        private void IntField(Rect rect, string key, ref int value, int min)
+        {
+            if (!numBuffers.TryGetValue(key, out var buf)) buf = value.ToString();
+            Widgets.TextFieldNumeric(rect, ref value, ref buf, min);
+            numBuffers[key] = buf;
+        }
+
+        private void FloatField(Rect rect, string key, ref float value)
+        {
+            if (!numBuffers.TryGetValue(key, out var buf)) buf = value.ToString("0.##");
+            buf = Widgets.TextField(rect, buf);
+            if (float.TryParse(buf, out var parsed) && parsed >= 0f) value = parsed;
+            numBuffers[key] = buf;
+        }
+    }
+}
