@@ -17,10 +17,47 @@
       });
   }
 
+  function showCopyFeedback(text) {
+    var orig = copyBtn.textContent;
+    copyBtn.textContent = text;
+    setTimeout(function () { copyBtn.textContent = orig; }, 2000);
+  }
+
+  function fallbackCopy(secret) {
+    var ok = false;
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = secret;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, secret.length);
+      ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {
+      ok = false;
+    }
+    if (ok) {
+      showCopyFeedback('Copied!');
+    } else {
+      window.prompt('Copy secret (Ctrl+C) — do NOT show on stream:', secret);
+    }
+  }
+
   copyBtn.addEventListener('click', function () {
-    if (!currentSecret) return;
+    if (!currentSecret) {
+      showCopyFeedback('Secret not loaded');
+      return;
+    }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(currentSecret);
+      navigator.clipboard.writeText(currentSecret)
+        .then(function () { showCopyFeedback('Copied!'); })
+        .catch(function () { fallbackCopy(currentSecret); });
+    } else {
+      fallbackCopy(currentSecret);
     }
   });
 
