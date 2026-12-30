@@ -150,11 +150,13 @@ namespace ColonyCast.CustomEvents
         public string targetLabel = "";     // cached human label for UI
         public ScaledValue amount = new ScaledValue { mode = ScaleMode.Fixed, value = 1f };
         public ScaledValue durationDays = new ScaledValue { mode = ScaleMode.Fixed, value = 1f }; // Condition duration
+        public ScaledValue raidCount = new ScaledValue { mode = ScaleMode.Fixed, value = 1f };    // Number of raids to spawn
         public bool untilEventEnd = false;  // Condition stays until parent EndCondition triggers
         public ItemDeliveryMode delivery = ItemDeliveryMode.DropPod;
         public int delaySeconds = 0;
         public string tag = "";
         public int chancePct = 100;
+        public int maxRecursion = 3;        // Max nested custom-event depth when calling another CustomEventAction
 
         // Raid modifiers (Phase 2)
         public string raidStrategyDefName = "";
@@ -177,11 +179,13 @@ namespace ColonyCast.CustomEvents
                 targetLabel = targetLabel,
                 amount = amount != null ? amount.Clone() : new ScaledValue(),
                 durationDays = durationDays != null ? durationDays.Clone() : new ScaledValue(),
+                raidCount = raidCount != null ? raidCount.Clone() : new ScaledValue(),
                 untilEventEnd = untilEventEnd,
                 delivery = delivery,
                 delaySeconds = delaySeconds,
                 tag = tag,
                 chancePct = chancePct,
+                maxRecursion = maxRecursion,
                 raidStrategyDefName = raidStrategyDefName,
                 arrivalModeDefName = arrivalModeDefName,
                 factionDefName = factionDefName,
@@ -207,11 +211,13 @@ namespace ColonyCast.CustomEvents
             Scribe_Values.Look(ref targetLabel, "targetLabel", "");
             Scribe_Deep.Look(ref amount, "amount");
             Scribe_Deep.Look(ref durationDays, "durationDays");
+            Scribe_Deep.Look(ref raidCount, "raidCount");
             Scribe_Values.Look(ref untilEventEnd, "untilEventEnd", false);
             Scribe_Values.Look(ref delivery, "delivery", ItemDeliveryMode.DropPod);
             Scribe_Values.Look(ref delaySeconds, "delaySeconds", 0);
             Scribe_Values.Look(ref tag, "tag", "");
             Scribe_Values.Look(ref chancePct, "chancePct", 100);
+            Scribe_Values.Look(ref maxRecursion, "maxRecursion", 3);
             Scribe_Values.Look(ref raidStrategyDefName, "raidStrategyDefName", "");
             Scribe_Values.Look(ref arrivalModeDefName, "arrivalModeDefName", "");
             Scribe_Values.Look(ref factionDefName, "factionDefName", "");
@@ -224,6 +230,7 @@ namespace ColonyCast.CustomEvents
             Scribe_Values.Look(ref noFlee, "noFlee", false);
             if (amount == null) amount = new ScaledValue();
             if (durationDays == null) durationDays = new ScaledValue();
+            if (raidCount == null) raidCount = new ScaledValue();
             if (forcedHediffs == null) forcedHediffs = new List<HediffModifierEntry>();
             if (forcedTraits == null) forcedTraits = new List<string>();
         }

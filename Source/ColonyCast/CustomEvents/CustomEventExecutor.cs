@@ -13,15 +13,30 @@ namespace ColonyCast.CustomEvents
         public const int WarnPawnsThreshold = 150;
         public const float WarnDurationDaysThreshold = 10f;
 
-        public static void TriggerEvent(CustomEventDef def, int amount, string boughtBy)
+        public static void TriggerEvent(CustomEventDef def, int amount, string boughtBy, int depth = 0, int maxDepth = 3)
         {
             if (def == null) return;
+            if (depth > maxDepth)
+            {
+                Log.Warning($"ColonyCast: stopped custom event '{def.name}' at recursion depth {depth} (max={maxDepth}) to prevent infinite loop.");
+                return;
+            }
             Map map = Find.CurrentMap;
             if (map == null)
             {
                 Log.Warning($"ColonyCast: cannot run custom event '{def.name}' without an active map.");
                 return;
             }
+
+            int repeatTimes = Math.Max(1, amount);
+            for (int rep = 0; rep < repeatTimes; rep++)
+            {
+                TriggerEventOnce(def, repeatTimes, boughtBy, map, depth, maxDepth);
+            }
+        }
+
+        private static void TriggerEventOnce(CustomEventDef def, int amount, string boughtBy, Map map, int depth, int maxDepth)
+        {
 
             if (!string.IsNullOrEmpty(def.letterText))
             {
@@ -67,7 +82,7 @@ namespace ColonyCast.CustomEvents
 
                 if (step.delaySeconds <= 0 || scheduler == null)
                 {
-                    ExecuteStep(step, boughtBy, map, activeCtx);
+                    ExecuteStep(step, boughtBy, map, activeCtx, depth, maxDepth);
                 }
                 else
                 {
@@ -76,7 +91,7 @@ namespace ColonyCast.CustomEvents
             }
         }
 
-        public static void ExecuteStep(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx = null)
+        public static void ExecuteStep(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx = null, int depth = 0, int maxDepth = 3)
         {
             if (step == null || map == null) return;
             try
@@ -84,7 +99,7 @@ namespace ColonyCast.CustomEvents
                 switch (step.type)
                 {
                     case CustomStepType.ExistingAction:
-                        ExecuteExistingAction(step, boughtBy);
+                        ExecuteExistingAction(step, boughtBy, depth, maxDepth);
                         break;
                     case CustomStepType.Item:
                         ExecuteItemStep(step, boughtBy, map);
@@ -103,7 +118,7 @@ namespace ColonyCast.CustomEvents
             }
         }
 
-        private static void ExecuteExistingAction(CustomEventStep step, string boughtBy)
+        private static void ExecuteExistingAction(CustomEventStep step, string boughtBy, int depth, int maxDepth)
         {
             if (string.IsNullOrEmpty(step.targetDefName)) return;
             if (ActionList.actionLookup == null || !ActionList.actionLookup.TryGetValue(step.targetDefName, out var action))
@@ -112,6 +127,12 @@ namespace ColonyCast.CustomEvents
                 return;
             }
             int amt = Math.Max(1, step.amount?.EvaluateInt(Find.CurrentMap) ?? 1);
+            if (action is CustomEventAction customAct)
+            {
+                int cap = step.maxRecursion > 0 ? Math.Min(maxDepth, step.maxRecursion) : 0;
+                TriggerEvent(customAct.Def, amt, boughtBy, depth + 1, cap);
+                return;
+            }
             action.Execute(amt, boughtBy);
         }
 
@@ -175,6 +196,15 @@ namespace ColonyCast.CustomEvents
         }
 
         private static void ExecuteRaidStep(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx)
+        {
+            int count = Math.Max(1, step.raidCount?.EvaluateInt(map) ?? 1);
+            for (int r = 0; r < count; r++)
+            {
+                ExecuteSingleRaid(step, boughtBy, map, activeCtx);
+            }
+        }
+
+        private static void ExecuteSingleRaid(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx)
         {
             var parms = StorytellerUtility.DefaultParmsNow(IncidentCategoryDefOf.ThreatBig, map);
             parms.forced = true;

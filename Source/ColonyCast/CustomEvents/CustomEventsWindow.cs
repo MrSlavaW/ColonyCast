@@ -160,7 +160,9 @@ namespace ColonyCast.CustomEvents
                 foreach (var s in ev.steps)
                 {
                     if (s.type == CustomStepType.Raid)
-                        stepsH += 206f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f);
+                        stepsH += 236f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f);
+                    else if (s.type == CustomStepType.ExistingAction && (s.targetDefName ?? "").StartsWith("custom:"))
+                        stepsH += 144f;
                     else
                         stepsH += 116f;
                 }
@@ -223,9 +225,10 @@ namespace ColonyCast.CustomEvents
             {
                 var step = ev.steps[i];
                 bool isRaid = step.type == CustomStepType.Raid;
+                bool isNestedCustom = step.type == CustomStepType.ExistingAction && (step.targetDefName ?? "").StartsWith("custom:");
                 float cardH = isRaid
-                    ? 196f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f)
-                    : 108f;
+                    ? 226f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f)
+                    : isNestedCustom ? 136f : 108f;
                 Rect card = new Rect(0f, y, contentW, cardH);
                 Widgets.DrawBoxSolid(card, new Color(1f, 1f, 1f, 0.05f));
                 Widgets.DrawBox(card);
@@ -259,30 +262,45 @@ namespace ColonyCast.CustomEvents
                 }
 
                 // Row 2: ScaledValue (Amount / Duration / Threat Points)
-                ScaledValue sv = step.type == CustomStepType.Condition ? step.durationDays : step.amount;
-                string svLabel = step.type == CustomStepType.Condition ? "Days:" : isRaid ? "Points:" : "Amount:";
-                Widgets.Label(new Rect(8f, y + 38f, 58f, 22f), svLabel);
-                if (Widgets.ButtonText(new Rect(66f, y + 36f, 130f, 24f), sv.mode.ToString()))
+                IAction pickedAction = null;
+                if (step.type == CustomStepType.ExistingAction && !string.IsNullOrEmpty(step.targetDefName) && ActionList.actionLookup != null)
+                    ActionList.actionLookup.TryGetValue(step.targetDefName, out pickedAction);
+                bool amountIgnored = step.type == CustomStepType.ExistingAction && pickedAction != null && !pickedAction.ShouldShowAmount && !(pickedAction is CustomEventAction);
+
+                if (amountIgnored)
                 {
-                    var modes = (ScaleMode[])Enum.GetValues(typeof(ScaleMode));
-                    var opts = modes.Select(m => new FloatMenuOption(m.ToString(), () => sv.mode = m)).ToList();
-                    Find.WindowStack.Add(new FloatMenu(opts));
+                    var oldC = GUI.color;
+                    GUI.color = new Color(0.72f, 0.75f, 0.80f);
+                    Widgets.Label(new Rect(8f, y + 38f, contentW - 20f, 22f), "Amount: not used by this action (runs once)");
+                    GUI.color = oldC;
                 }
-                FloatField(new Rect(202f, y + 36f, 64f, 24f), $"{ev.id}_{i}_val", ref sv.value);
-                if (sv.mode == ScaleMode.RandomRange)
+                else
                 {
-                    Widgets.Label(new Rect(270f, y + 38f, 16f, 22f), "..");
-                    FloatField(new Rect(286f, y + 36f, 64f, 24f), $"{ev.id}_{i}_max", ref sv.maxValue);
+                    ScaledValue sv = step.type == CustomStepType.Condition ? step.durationDays : step.amount;
+                    string svLabel = step.type == CustomStepType.Condition ? "Days:" : isRaid ? "Points:" : "Amount:";
+                    Widgets.Label(new Rect(8f, y + 38f, 58f, 22f), svLabel);
+                    if (Widgets.ButtonText(new Rect(66f, y + 36f, 130f, 24f), sv.mode.ToString()))
+                    {
+                        var modes = (ScaleMode[])Enum.GetValues(typeof(ScaleMode));
+                        var opts = modes.Select(m => new FloatMenuOption(m.ToString(), () => sv.mode = m)).ToList();
+                        Find.WindowStack.Add(new FloatMenu(opts));
+                    }
+                    FloatField(new Rect(202f, y + 36f, 64f, 24f), $"{ev.id}_{i}_val", ref sv.value);
+                    if (sv.mode == ScaleMode.RandomRange)
+                    {
+                        Widgets.Label(new Rect(270f, y + 38f, 16f, 22f), "..");
+                        FloatField(new Rect(286f, y + 36f, 64f, 24f), $"{ev.id}_{i}_max", ref sv.maxValue);
+                    }
+                    float preview = sv.EvaluateFloat(currentMap, true);
+                    bool warn = (step.type == CustomStepType.Item && preview > CustomEventExecutor.WarnItemsThreshold)
+                             || (step.type == CustomStepType.Condition && !step.untilEventEnd && preview > CustomEventExecutor.WarnDurationDaysThreshold);
+                    var prevC = GUI.color;
+                    GUI.color = warn ? new Color(1f, 0.78f, 0.25f) : new Color(0.65f, 0.90f, 0.70f);
+                    Widgets.Label(new Rect(360f, y + 38f, 180f, 22f),
+                        step.type == CustomStepType.Condition && step.untilEventEnd ? "→ until event end" :
+                        (warn ? $"→ {preview:0.#} (HIGH!)" : $"→ now: {preview:0.#}"));
+                    GUI.color = prevC;
                 }
-                float preview = sv.EvaluateFloat(currentMap, true);
-                bool warn = (step.type == CustomStepType.Item && preview > CustomEventExecutor.WarnItemsThreshold)
-                         || (step.type == CustomStepType.Condition && !step.untilEventEnd && preview > CustomEventExecutor.WarnDurationDaysThreshold);
-                var prevC = GUI.color;
-                GUI.color = warn ? new Color(1f, 0.78f, 0.25f) : new Color(0.65f, 0.90f, 0.70f);
-                Widgets.Label(new Rect(360f, y + 38f, 180f, 22f),
-                    step.type == CustomStepType.Condition && step.untilEventEnd ? "→ until event end" :
-                    (warn ? $"→ {preview:0.#} (HIGH!)" : $"→ now: {preview:0.#}"));
-                GUI.color = prevC;
 
                 if (step.type == CustomStepType.Condition)
                 {
@@ -309,10 +327,34 @@ namespace ColonyCast.CustomEvents
                 Widgets.Label(new Rect(rx3, y + 72f, 36f, 22f), "Tag:");
                 step.tag = Widgets.TextField(new Rect(rx3 + 38f, y + 70f, 130f, 24f), step.tag ?? "");
 
+                if (isNestedCustom)
+                {
+                    float ryNested = y + 102f;
+                    GUI.color = new Color(1f, 0.78f, 0.25f);
+                    Widgets.Label(new Rect(8f, ryNested + 2f, 290f, 22f), "⚠ Nested custom event (cycle guard active)");
+                    GUI.color = Color.white;
+                    Widgets.Label(new Rect(304f, ryNested + 2f, 96f, 22f), "Max recursion:");
+                    IntField(new Rect(402f, ryNested, 52f, 24f), $"{ev.id}_{i}_mrec", ref step.maxRecursion, 0);
+                }
+
                 // Raid modifier rows
                 if (isRaid)
                 {
-                    float ry4 = y + 104f;
+                    float ryCount = y + 102f;
+                    if (step.raidCount == null) step.raidCount = new ScaledValue { mode = ScaleMode.Fixed, value = 1f };
+                    Widgets.Label(new Rect(8f, ryCount + 2f, 58f, 22f), "Raids:");
+                    if (Widgets.ButtonText(new Rect(66f, ryCount, 130f, 24f), step.raidCount.mode.ToString()))
+                    {
+                        var modes = (ScaleMode[])Enum.GetValues(typeof(ScaleMode));
+                        Find.WindowStack.Add(new FloatMenu(modes.Select(m => new FloatMenuOption(m.ToString(), () => step.raidCount.mode = m)).ToList()));
+                    }
+                    FloatField(new Rect(202f, ryCount, 64f, 24f), $"{ev.id}_{i}_rcnt", ref step.raidCount.value);
+                    float rPreview = step.raidCount.EvaluateFloat(currentMap, true);
+                    GUI.color = rPreview > 10f ? new Color(1f, 0.78f, 0.25f) : new Color(0.65f, 0.90f, 0.70f);
+                    Widgets.Label(new Rect(276f, ryCount + 2f, 180f, 22f), rPreview > 10f ? $"→ {rPreview:0.#} raids (HIGH!)" : $"→ now: {rPreview:0.#} raid(s)");
+                    GUI.color = Color.white;
+
+                    float ry4 = y + 134f;
                     if (Widgets.ButtonText(new Rect(8f, ry4, 175f, 24f), string.IsNullOrEmpty(step.raidStrategyDefName) ? "Strategy: Auto" : $"Strat: {step.raidStrategyDefName}"))
                         OpenSimpleDefPicker("Pick Raid Strategy", DefDatabase<RaidStrategyDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Strategy" }).ToList(), e => step.raidStrategyDefName = e.Id);
                     if (Widgets.ButtonText(new Rect(189f, ry4, 175f, 24f), string.IsNullOrEmpty(step.arrivalModeDefName) ? "Arrival: Auto" : $"Arr: {step.arrivalModeDefName}"))
@@ -320,7 +362,7 @@ namespace ColonyCast.CustomEvents
                     if (Widgets.ButtonText(new Rect(370f, ry4, 185f, 24f), string.IsNullOrEmpty(step.factionDefName) ? "Faction: Any hostile" : $"Fac: {step.factionDefName}"))
                         OpenSimpleDefPicker("Pick Hostile Faction", DefDatabase<FactionDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Faction" }).ToList(), e => step.factionDefName = e.Id);
 
-                    float ry5 = y + 136f;
+                    float ry5 = y + 166f;
                     bool dod = step.deathOnDowned;
                     Widgets.CheckboxLabeled(new Rect(8f, ry5, 130f, 24f), "Death on down", ref dod);
                     step.deathOnDowned = dod;
@@ -459,9 +501,15 @@ namespace ColonyCast.CustomEvents
             if (step.type == CustomStepType.ExistingAction)
             {
                 if (ActionList.actionList == null) ActionList.GenerateActionLookup();
+                string selfHash = (selectedIndex >= 0 && selectedIndex < workingEvents.Count) ? workingEvents[selectedIndex].ActionHash : "";
                 var entries = ActionList.actionList
-                    .Where(a => a != null && !(a is CustomEventAction))
-                    .Select(a => new DefPickerEntry { Id = a.ActionHash ?? a.GenerateActionHash(), Label = a.Name, Category = a.Category })
+                    .Where(a => a != null && (a.ActionHash ?? a.GenerateActionHash()) != selfHash)
+                    .Select(a => new DefPickerEntry
+                    {
+                        Id = a.ActionHash ?? a.GenerateActionHash(),
+                        Label = a is CustomEventAction ? $"[Custom] {a.Name}" : a.Name,
+                        Category = a is CustomEventAction ? "Custom Event" : a.Category
+                    })
                     .OrderBy(e => e.Label)
                     .ToList();
                 Find.WindowStack.Add(new DefPickerWindow("Pick Action", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
