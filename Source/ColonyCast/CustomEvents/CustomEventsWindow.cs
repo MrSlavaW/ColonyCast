@@ -101,19 +101,20 @@ namespace ColonyCast.CustomEvents
         private void DrawEventList(Rect rect)
         {
             float y = rect.y;
+            float innerW = rect.width - 16f;
             if (Widgets.ButtonText(new Rect(rect.x, y, 86f, 26f), "+ New"))
             {
                 var ev = new CustomEventDef { name = $"Event #{workingEvents.Count + 1}" };
                 workingEvents.Add(ev);
                 selectedIndex = workingEvents.Count - 1;
             }
-            listSearch = Widgets.TextField(new Rect(rect.x + 92f, y, rect.width - 92f, 26f), listSearch ?? "");
+            listSearch = Widgets.TextField(new Rect(rect.x + 92f, y, innerW - 92f, 26f), listSearch ?? "");
             y += 32f;
 
             string q = (listSearch ?? "").Trim().ToLowerInvariant();
             Rect outRect = new Rect(rect.x, y, rect.width, rect.height - 32f);
-            float rowH = 44f;
-            Rect viewRect = new Rect(0f, 0f, outRect.width - 16f, Math.Max(outRect.height, workingEvents.Count * rowH));
+            float rowH = 48f;
+            Rect viewRect = new Rect(0f, 0f, innerW, Math.Max(outRect.height, workingEvents.Count * rowH));
             Widgets.BeginScrollView(outRect, ref listScroll, viewRect);
             float ry = 0f;
             for (int i = 0; i < workingEvents.Count; i++)
@@ -160,7 +161,7 @@ namespace ColonyCast.CustomEvents
                 foreach (var s in ev.steps)
                 {
                     if (s.type == CustomStepType.Raid)
-                        stepsH += 236f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f);
+                        stepsH += 236f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f) + ((s.xenotypePool?.Count ?? 0) * 28f) + ((s.pawnKindPool?.Count ?? 0) * 28f);
                     else if (s.type == CustomStepType.ExistingAction && (s.targetDefName ?? "").StartsWith("custom:"))
                         stepsH += 144f;
                     else
@@ -227,7 +228,7 @@ namespace ColonyCast.CustomEvents
                 bool isRaid = step.type == CustomStepType.Raid;
                 bool isNestedCustom = step.type == CustomStepType.ExistingAction && (step.targetDefName ?? "").StartsWith("custom:");
                 float cardH = isRaid
-                    ? 226f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f)
+                    ? 226f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f) + ((step.xenotypePool?.Count ?? 0) * 28f) + ((step.pawnKindPool?.Count ?? 0) * 28f)
                     : isNestedCustom ? 136f : 108f;
                 Rect card = new Rect(0f, y, contentW, cardH);
                 Widgets.DrawBoxSolid(card, new Color(1f, 1f, 1f, 0.05f));
@@ -277,7 +278,8 @@ namespace ColonyCast.CustomEvents
                 else
                 {
                     ScaledValue sv = step.type == CustomStepType.Condition ? step.durationDays : step.amount;
-                    string svLabel = step.type == CustomStepType.Condition ? "Days:" : isRaid ? "Points:" : "Amount:";
+                    bool hasCustomKinds = isRaid && step.pawnKindPool != null && step.pawnKindPool.Any(p => !string.IsNullOrEmpty(p.pawnKindDefName));
+                    string svLabel = step.type == CustomStepType.Condition ? "Days:" : (isRaid && !hasCustomKinds) ? "Points:" : "Amount:";
                     Widgets.Label(new Rect(8f, y + 38f, 58f, 22f), svLabel);
                     if (Widgets.ButtonText(new Rect(66f, y + 36f, 130f, 24f), sv.mode.ToString()))
                     {
@@ -363,23 +365,56 @@ namespace ColonyCast.CustomEvents
                         OpenSimpleDefPicker("Pick Hostile Faction", DefDatabase<FactionDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Faction" }).ToList(), e => step.factionDefName = e.Id);
 
                     float ry5 = y + 166f;
+                    bool nonHumanOnly = step.pawnKindPool != null
+                        && step.pawnKindPool.Any(p => !string.IsNullOrEmpty(p.pawnKindDefName))
+                        && step.pawnKindPool.Where(p => !string.IsNullOrEmpty(p.pawnKindDefName))
+                            .All(p =>
+                            {
+                                var pk = DefDatabase<PawnKindDef>.GetNamedSilentFail(p.pawnKindDefName);
+                                return pk?.RaceProps != null && !pk.RaceProps.Humanlike;
+                            });
+
                     bool dod = step.deathOnDowned;
                     Widgets.CheckboxLabeled(new Rect(8f, ry5, 130f, 24f), "Death on down", ref dod);
                     step.deathOnDowned = dod;
 
                     bool nf = step.noFlee;
-                    Widgets.CheckboxLabeled(new Rect(148f, ry5, 84f, 24f), "No flee", ref nf);
+                    Widgets.CheckboxLabeled(new Rect(144f, ry5, 76f, 24f), "No flee", ref nf);
                     step.noFlee = nf;
 
-                    if (Widgets.ButtonText(new Rect(244f, ry5, 96f, 24f), "+ Hediff"))
+                    bool mh = step.forceManhunter;
+                    Widgets.CheckboxLabeled(new Rect(226f, ry5, 96f, 24f), "Manhunter", ref mh);
+                    step.forceManhunter = mh;
+
+                    if (Widgets.ButtonText(new Rect(328f, ry5, 80f, 24f), "+ Hediff"))
                     {
                         if (step.forcedHediffs == null) step.forcedHediffs = new List<HediffModifierEntry>();
                         step.forcedHediffs.Add(new HediffModifierEntry());
                     }
-                    if (Widgets.ButtonText(new Rect(346f, ry5, 90f, 24f), "+ Trait"))
+
+                    // Disable Trait / Race buttons when pool contains strictly non-humanlikes (animals/mechs)
+                    var oldCol = GUI.color;
+                    if (nonHumanOnly) GUI.color = Color.gray;
+                    if (Widgets.ButtonText(new Rect(414f, ry5, 74f, 24f), "+ Trait", true, !nonHumanOnly, nonHumanOnly ? Color.gray : Color.white) && !nonHumanOnly)
                     {
                         if (step.forcedTraits == null) step.forcedTraits = new List<string>();
                         step.forcedTraits.Add("");
+                    }
+                    if (Widgets.ButtonText(new Rect(494f, ry5, 84f, 24f), "+ Race %", true, !nonHumanOnly, nonHumanOnly ? Color.gray : Color.white) && !nonHumanOnly)
+                    {
+                        if (step.xenotypePool == null) step.xenotypePool = new List<XenotypePoolEntry>();
+                        step.xenotypePool.Add(new XenotypePoolEntry { weightPct = 50 });
+                    }
+                    GUI.color = oldCol;
+                    if (nonHumanOnly)
+                    {
+                        TooltipHandler.TipRegion(new Rect(414f, ry5, 164f, 24f), "Not available for animals / mechanoids");
+                    }
+
+                    if (Widgets.ButtonText(new Rect(584f, ry5, 108f, 24f), "+ PawnKind %"))
+                    {
+                        if (step.pawnKindPool == null) step.pawnKindPool = new List<PawnKindPoolEntry>();
+                        step.pawnKindPool.Add(new PawnKindPoolEntry { weightPct = 50 });
                     }
 
                     float my = ry5 + 30f;
@@ -435,6 +470,44 @@ namespace ColonyCast.CustomEvents
                             if (Widgets.ButtonText(new Rect(240f, my, 28f, 24f), "×"))
                             {
                                 step.forcedTraits.RemoveAt(tIdx);
+                                break;
+                            }
+                            my += 28f;
+                        }
+                    }
+
+                    if (step.xenotypePool != null)
+                    {
+                        for (int xIdx = 0; xIdx < step.xenotypePool.Count; xIdx++)
+                        {
+                            var xe = step.xenotypePool[xIdx];
+                            string xLabel = string.IsNullOrEmpty(xe.xenotypeDefName) ? "Pick race/xenotype..." : $"Race: {xe.xenotypeDefName}";
+                            if (Widgets.ButtonText(new Rect(14f, my, 200f, 24f), xLabel))
+                                OpenSimpleDefPicker("Pick Race / Xenotype", DefDatabase<XenotypeDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Xenotype" }).ToList(), e => xe.xenotypeDefName = e.Id);
+                            Widgets.Label(new Rect(222f, my + 3f, 20f, 22f), "%:");
+                            IntField(new Rect(244f, my, 52f, 24f), $"{ev.id}_{i}_xp_{xIdx}", ref xe.weightPct, 0);
+                            if (Widgets.ButtonText(new Rect(302f, my, 28f, 24f), "×"))
+                            {
+                                step.xenotypePool.RemoveAt(xIdx);
+                                break;
+                            }
+                            my += 28f;
+                        }
+                    }
+
+                    if (step.pawnKindPool != null)
+                    {
+                        for (int kIdx = 0; kIdx < step.pawnKindPool.Count; kIdx++)
+                        {
+                            var pk = step.pawnKindPool[kIdx];
+                            string kLabel = string.IsNullOrEmpty(pk.pawnKindDefName) ? "Pick animal/mech/kind..." : $"Kind: {pk.pawnKindDefName}";
+                            if (Widgets.ButtonText(new Rect(14f, my, 220f, 24f), kLabel))
+                                OpenSimpleDefPicker("Pick Animal / Mech / PawnKind", DefDatabase<PawnKindDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = d.RaceProps?.IsMechanoid == true ? "Mech" : d.RaceProps?.Animal == true ? "Animal" : d.RaceProps?.Insect == true ? "Insect" : "Pawn" }).ToList(), e => pk.pawnKindDefName = e.Id);
+                            Widgets.Label(new Rect(242f, my + 3f, 20f, 22f), "%:");
+                            IntField(new Rect(264f, my, 52f, 24f), $"{ev.id}_{i}_pk_{kIdx}", ref pk.weightPct, 0);
+                            if (Widgets.ButtonText(new Rect(322f, my, 28f, 24f), "×"))
+                            {
+                                step.pawnKindPool.RemoveAt(kIdx);
                                 break;
                             }
                             my += 28f;

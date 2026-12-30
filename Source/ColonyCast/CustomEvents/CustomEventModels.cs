@@ -143,6 +143,48 @@ namespace ColonyCast.CustomEvents
         }
     }
 
+    public class PawnKindPoolEntry : IExposable
+    {
+        public string pawnKindDefName = "";
+        public int weightPct = 100;
+
+        public PawnKindPoolEntry Clone()
+        {
+            return new PawnKindPoolEntry
+            {
+                pawnKindDefName = pawnKindDefName,
+                weightPct = weightPct
+            };
+        }
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref pawnKindDefName, "pawnKindDefName", "");
+            Scribe_Values.Look(ref weightPct, "weightPct", 100);
+        }
+    }
+
+    public class XenotypePoolEntry : IExposable
+    {
+        public string xenotypeDefName = "";
+        public int weightPct = 100;
+
+        public XenotypePoolEntry Clone()
+        {
+            return new XenotypePoolEntry
+            {
+                xenotypeDefName = xenotypeDefName,
+                weightPct = weightPct
+            };
+        }
+
+        public void ExposeData()
+        {
+            Scribe_Values.Look(ref xenotypeDefName, "xenotypeDefName", "");
+            Scribe_Values.Look(ref weightPct, "weightPct", 100);
+        }
+    }
+
     public class CustomEventStep : IExposable
     {
         public CustomStepType type = CustomStepType.ExistingAction;
@@ -167,6 +209,9 @@ namespace ColonyCast.CustomEvents
         public string forcedTraitDefName = "";
         public List<HediffModifierEntry> forcedHediffs = new List<HediffModifierEntry>();
         public List<string> forcedTraits = new List<string>();
+        public List<XenotypePoolEntry> xenotypePool = new List<XenotypePoolEntry>();
+        public List<PawnKindPoolEntry> pawnKindPool = new List<PawnKindPoolEntry>();
+        public bool forceManhunter = false;
         public bool deathOnDowned = false;
         public bool noFlee = false;
 
@@ -192,15 +237,22 @@ namespace ColonyCast.CustomEvents
                 forcedHediffDefName = forcedHediffDefName,
                 forcedHediffPermanent = forcedHediffPermanent,
                 forcedTraitDefName = forcedTraitDefName,
+                forceManhunter = forceManhunter,
                 deathOnDowned = deathOnDowned,
                 noFlee = noFlee,
                 forcedHediffs = new List<HediffModifierEntry>(),
-                forcedTraits = new List<string>()
+                forcedTraits = new List<string>(),
+                xenotypePool = new List<XenotypePoolEntry>(),
+                pawnKindPool = new List<PawnKindPoolEntry>()
             };
             if (forcedHediffs != null)
                 foreach (var h in forcedHediffs) clone.forcedHediffs.Add(h.Clone());
             if (forcedTraits != null)
                 foreach (var t in forcedTraits) clone.forcedTraits.Add(t);
+            if (xenotypePool != null)
+                foreach (var x in xenotypePool) clone.xenotypePool.Add(x.Clone());
+            if (pawnKindPool != null)
+                foreach (var pk in pawnKindPool) clone.pawnKindPool.Add(pk.Clone());
             return clone;
         }
 
@@ -226,6 +278,9 @@ namespace ColonyCast.CustomEvents
             Scribe_Values.Look(ref forcedTraitDefName, "forcedTraitDefName", "");
             Scribe_Collections.Look(ref forcedHediffs, "forcedHediffs", LookMode.Deep);
             Scribe_Collections.Look(ref forcedTraits, "forcedTraits", LookMode.Value);
+            Scribe_Collections.Look(ref xenotypePool, "xenotypePool", LookMode.Deep);
+            Scribe_Collections.Look(ref pawnKindPool, "pawnKindPool", LookMode.Deep);
+            Scribe_Values.Look(ref forceManhunter, "forceManhunter", false);
             Scribe_Values.Look(ref deathOnDowned, "deathOnDowned", false);
             Scribe_Values.Look(ref noFlee, "noFlee", false);
             if (amount == null) amount = new ScaledValue();
@@ -233,6 +288,8 @@ namespace ColonyCast.CustomEvents
             if (raidCount == null) raidCount = new ScaledValue();
             if (forcedHediffs == null) forcedHediffs = new List<HediffModifierEntry>();
             if (forcedTraits == null) forcedTraits = new List<string>();
+            if (xenotypePool == null) xenotypePool = new List<XenotypePoolEntry>();
+            if (pawnKindPool == null) pawnKindPool = new List<PawnKindPoolEntry>();
         }
     }
 

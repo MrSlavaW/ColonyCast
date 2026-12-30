@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using RimWorld;
 using Verse;
+using Verse.AI.Group;
 
 namespace ColonyCast.CustomEvents
 {
@@ -206,38 +207,45 @@ namespace ColonyCast.CustomEvents
 
         private static void ExecuteSingleRaid(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx)
         {
-            var parms = StorytellerUtility.DefaultParmsNow(IncidentCategoryDefOf.ThreatBig, map);
-            parms.forced = true;
-
-            float points = step.amount?.EvaluateFloat(map) ?? parms.points;
-            if (points > 0f) parms.points = points;
-
-            if (!string.IsNullOrEmpty(step.raidStrategyDefName))
-            {
-                var strat = DefDatabase<RaidStrategyDef>.GetNamedSilentFail(step.raidStrategyDefName);
-                if (strat != null) parms.raidStrategy = strat;
-            }
-            if (!string.IsNullOrEmpty(step.arrivalModeDefName))
-            {
-                var arr = DefDatabase<PawnsArrivalModeDef>.GetNamedSilentFail(step.arrivalModeDefName);
-                if (arr != null) parms.raidArrivalMode = arr;
-            }
-            if (!string.IsNullOrEmpty(step.factionDefName))
-            {
-                var facDef = DefDatabase<FactionDef>.GetNamedSilentFail(step.factionDefName);
-                if (facDef != null)
-                    parms.faction = Find.FactionManager.AllFactionsListForReading.FirstOrDefault(f => f.def == facDef && f.HostileTo(Faction.OfPlayer));
-            }
-
             // Snapshot pawns before raid so we can apply modifiers strictly to newly spawned raiders.
             var before = new HashSet<int>(map.mapPawns.AllPawnsSpawned.Select(p => p.thingIDNumber));
 
-            var worker = new IncidentWorker_RaidEnemy { def = IncidentDefOf.RaidEnemy };
-            bool ok = worker.TryExecute(parms);
-            if (!ok)
+            if (step.pawnKindPool != null && step.pawnKindPool.Count > 0 && step.pawnKindPool.Any(e => !string.IsNullOrEmpty(e.pawnKindDefName)))
             {
-                Log.Warning($"ColonyCast: RaidStep failed to execute (points={parms.points:0}, faction={parms.faction?.Name}).");
-                return;
+                SpawnCustomPawnKindWave(step, map);
+            }
+            else
+            {
+                var parms = StorytellerUtility.DefaultParmsNow(IncidentCategoryDefOf.ThreatBig, map);
+                parms.forced = true;
+
+                float points = step.amount?.EvaluateFloat(map) ?? parms.points;
+                if (points > 0f) parms.points = points;
+
+                if (!string.IsNullOrEmpty(step.raidStrategyDefName))
+                {
+                    var strat = DefDatabase<RaidStrategyDef>.GetNamedSilentFail(step.raidStrategyDefName);
+                    if (strat != null) parms.raidStrategy = strat;
+                }
+                if (!string.IsNullOrEmpty(step.arrivalModeDefName))
+                {
+                    var arr = DefDatabase<PawnsArrivalModeDef>.GetNamedSilentFail(step.arrivalModeDefName);
+                    if (arr != null) parms.raidArrivalMode = arr;
+                }
+                if (!string.IsNullOrEmpty(step.factionDefName))
+                {
+                    var facDef = DefDatabase<FactionDef>.GetNamedSilentFail(step.factionDefName);
+                    if (facDef != null)
+                        parms.faction = Find.FactionManager.AllFactionsListForReading.FirstOrDefault(f => f.def == facDef && f.HostileTo(Faction.OfPlayer));
+                }
+
+                var worker = new IncidentWorker_RaidEnemy { def = IncidentDefOf.RaidEnemy };
+                bool ok = worker.TryExecute(parms);
+                if (!ok)
+                {
+                    Log.Warning($"ColonyCast: RaidStep failed to execute (points={parms.points:0}, faction={parms.faction?.Name}).");
+                    return;
+                }
             }
 
             // Combine Phase 3 lists with legacy single fields for backward compatibility
@@ -283,12 +291,116 @@ namespace ColonyCast.CustomEvents
                             pawn.story.traits.GainTrait(new Trait(traitDef));
                     }
                 }
+                if (step.xenotypePool != null && step.xenotypePool.Count > 0 && pawn.genes != null)
+                {
+                    var pickedXeno = PickWeightedXenotype(step.xenotypePool);
+                    if (pickedXeno != null)
+                        pawn.genes.SetXenotype(pickedXeno);
+                }
                 if (step.deathOnDowned || step.noFlee)
                 {
                     CustomEventPawnFlags.Mark(pawn, step.deathOnDowned, step.noFlee);
                 }
                 activeCtx?.AddTrackedPawn(pawn, step.tag);
             }
+        }
+
+        private static void SpawnCustomPawnKindWave(CustomEventStep step, Map map)
+        {
+            int count = Math.Max(1, step.amount?.EvaluateInt(map) ?? 1);
+            Faction explicitFaction = null;
+            if (!string.IsNullOrEmpty(step.factionDefName))
+            {
+                var facDef = DefDatabase<FactionDef>.GetNamedSilentFail(step.factionDefName);
+                if (facDef != null)
+                    explicitFaction = Find.FactionManager.AllFactionsListForReading.FirstOrDefault(f => f.def == facDef && f.HostileTo(Faction.OfPlayer));
+            }
+
+            var assaultByFaction = new Dictionary<Faction, List<Pawn>>();
+            for (int i = 0; i < count; i++)
+            {
+                var kind = PickWeightedPawnKind(step.pawnKindPool);
+                if (kind == null) continue;
+
+                Faction fac = explicitFaction;
+                if (fac == null && kind.RaceProps != null)
+                {
+                    if (kind.RaceProps.IsMechanoid) fac = Faction.OfMechanoids;
+                    else if (kind.RaceProps.Insect) fac = Faction.OfInsects;
+                    else if (kind.RaceProps.Humanlike) fac = Find.FactionManager.RandomEnemyFaction();
+                }
+
+                if (!CellFinder.TryFindRandomEdgeCellWith(c => c.Walkable(map) && !c.Fogged(map), map, CellFinder.EdgeRoadChance_Hostile, out var cell))
+                    cell = CellFinder.RandomEdgeCell(map);
+
+                var pawn = PawnGenerator.GeneratePawn(new PawnGenerationRequest(kind, fac));
+                GenSpawn.Spawn(pawn, cell, map, Rot4.Random);
+
+                if (step.forceManhunter || (kind.RaceProps != null && kind.RaceProps.Animal && fac == null))
+                {
+                    pawn.mindState?.mentalStateHandler?.TryStartMentalState(MentalStateDefOf.ManhunterPermanent);
+                }
+                else if (fac != null)
+                {
+                    if (!assaultByFaction.TryGetValue(fac, out var list))
+                    {
+                        list = new List<Pawn>();
+                        assaultByFaction[fac] = list;
+                    }
+                    list.Add(pawn);
+                }
+            }
+
+            foreach (var kv in assaultByFaction)
+            {
+                LordMaker.MakeNewLord(kv.Key, new LordJob_AssaultColony(kv.Key, true, true, false, false, true), map, kv.Value);
+            }
+        }
+
+        private static PawnKindDef PickWeightedPawnKind(List<PawnKindPoolEntry> pool)
+        {
+            var valid = new List<(PawnKindDef def, int weight)>();
+            int total = 0;
+            foreach (var entry in pool)
+            {
+                if (entry == null || string.IsNullOrEmpty(entry.pawnKindDefName) || entry.weightPct <= 0) continue;
+                var def = DefDatabase<PawnKindDef>.GetNamedSilentFail(entry.pawnKindDefName);
+                if (def == null) continue;
+                valid.Add((def, entry.weightPct));
+                total += entry.weightPct;
+            }
+            if (valid.Count == 0 || total <= 0) return null;
+            int roll = Rand.Range(0, total);
+            int acc = 0;
+            foreach (var item in valid)
+            {
+                acc += item.weight;
+                if (roll < acc) return item.def;
+            }
+            return valid[valid.Count - 1].def;
+        }
+
+        private static XenotypeDef PickWeightedXenotype(List<XenotypePoolEntry> pool)
+        {
+            var valid = new List<(XenotypeDef def, int weight)>();
+            int total = 0;
+            foreach (var entry in pool)
+            {
+                if (entry == null || string.IsNullOrEmpty(entry.xenotypeDefName) || entry.weightPct <= 0) continue;
+                var def = DefDatabase<XenotypeDef>.GetNamedSilentFail(entry.xenotypeDefName);
+                if (def == null) continue;
+                valid.Add((def, entry.weightPct));
+                total += entry.weightPct;
+            }
+            if (valid.Count == 0 || total <= 0) return null;
+            int roll = Rand.Range(0, total);
+            int acc = 0;
+            foreach (var item in valid)
+            {
+                acc += item.weight;
+                if (roll < acc) return item.def;
+            }
+            return valid[valid.Count - 1].def;
         }
 
         // Automatically detects installable body parts from RecipeDef (preferring Left before Right for pairs),
