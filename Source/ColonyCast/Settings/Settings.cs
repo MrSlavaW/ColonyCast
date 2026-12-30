@@ -15,8 +15,8 @@ namespace ColonyCast
 #if DEBUG
         public static string BASE_URL = "http://localhost:8080/";
 #else
-        // Production bridge on the Oracle micro instance (see colonyserver deployment).
-        public static string BASE_URL = "https://92-5-239-0.sslip.io:8443/";
+        // Production bridge via Tailscale Funnel (bypasses direct Oracle IP throttling/blocks).
+        public static string BASE_URL = "https://oracle-vps.tail116b91.ts.net/";
 #endif
 
         public static string secret = "";

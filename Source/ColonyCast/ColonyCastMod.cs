@@ -16,6 +16,8 @@ namespace ColonyCast
             if (ColonyCastSettings.serverUrl != null &&
                 (ColonyCastSettings.serverUrl.Contains("herokuapp.com")
                  || ColonyCastSettings.serverUrl == "http://92-5-239-0.sslip.io:8443/"
+                 || ColonyCastSettings.serverUrl == "https://92-5-239-0.sslip.io:8443/"
+                 || ColonyCastSettings.serverUrl == "https://92-5-239-0.sslip.io/"
 #if !DEBUG
                  || ColonyCastSettings.serverUrl == "http://localhost:8080/"
 #endif

@@ -3,7 +3,7 @@
 // must point at the public EBS origin. During local testing the EBS server
 // serves these files itself, so same-origin relative calls are used.
 window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || (
-  location.hostname.indexOf('ext-twitch.tv') >= 0 ? 'https://92-5-239-0.sslip.io:8443' : ''
+  location.hostname.indexOf('ext-twitch.tv') >= 0 ? 'https://oracle-vps.tail116b91.ts.net' : ''
 );
 
 (function () {
