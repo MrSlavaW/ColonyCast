@@ -157,7 +157,8 @@ namespace ColonyCast
             const float cardW = 96f;
             const float cardH = 104f;
             const float cardGap = 8f;
-            int columns = Math.Max(1, (int)((listRect.width + cardGap) / (cardW + cardGap)));
+            float availW = listRect.width - 24f;
+            int columns = Math.Max(1, (int)((availW + cardGap) / (cardW + cardGap)));
             float gridWidth = columns * cardW + (columns - 1) * cardGap;
 
             var shown = alive.Concat(dead).ToList();
@@ -165,7 +166,7 @@ namespace ColonyCast
             float archiveRowsH = showArchived ? archived.Count * 26f : 0f;
             float viewHeight = 10f + ((shown.Count + columns - 1) / Math.Max(1, columns)) * (cardH + cardGap)
                                + archiveButtonH + archiveRowsH + 16f;
-            Rect viewRect = new Rect(0f, 0f, Math.Max(listRect.width - 18f, gridWidth), viewHeight);
+            Rect viewRect = new Rect(0f, 0f, Math.Max(listRect.width - 18f, gridWidth + 12f), viewHeight);
             Widgets.BeginScrollView(listRect, ref scrollPos, viewRect);
 
             float y = 8f;
