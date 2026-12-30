@@ -447,7 +447,7 @@ namespace ColonyCast.CustomEvents
 
             if (candidates.Count == 0)
             {
-                result.Add(null);
+                // Hediff requires a specific body part that this pawn lacks (e.g., human Shoulder on a mechanoid) — skip safely.
                 return result;
             }
 
