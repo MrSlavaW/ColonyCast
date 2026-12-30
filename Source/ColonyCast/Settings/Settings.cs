@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using ColonyCast.API;
 using ColonyCast.Settings;
@@ -65,6 +66,21 @@ namespace ColonyCast
             Scribe_Collections.Look(ref customEvents, "customEvents", LookMode.Deep);
             if (customEvents == null) customEvents = new List<CustomEvents.CustomEventDef>();
 
+        }
+
+        private static string NormalizeViewerId(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = raw.Trim();
+            if (s.StartsWith("u:", StringComparison.OrdinalIgnoreCase) || s.StartsWith("o:", StringComparison.OrdinalIgnoreCase))
+                s = s.Substring(2);
+            if (s.Length > 1 && (s[0] == 'U' || s[0] == 'u'))
+            {
+                bool allDigits = true;
+                for (int i = 1; i < s.Length; i++) if (!char.IsDigit(s[i])) { allDigits = false; break; }
+                if (allDigits) s = s.Substring(1);
+            }
+            return s;
         }
 
         // Single aligned layout used both on the RimWorld Mod settings page and
@@ -180,7 +196,7 @@ namespace ColonyCast
             if (Widgets.ButtonText(new Rect(fieldX, y - 2f, 190f, 26f), pickViewerText))
             {
                 var opts = new List<FloatMenuOption>();
-                var allKeys = new HashSet<string>();
+                var seenNorm = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var reg = ColonistRegistryComponent.Get();
                 var viewerOptions = new List<FloatMenuOption>();
                 if (reg?.bindings != null)
@@ -188,7 +204,7 @@ namespace ColonyCast
                     foreach (var b in reg.bindings.Values)
                     {
                         string key = !string.IsNullOrEmpty(b.opaqueId) ? b.opaqueId : (!string.IsNullOrEmpty(b.userId) ? "U" + b.userId : "");
-                        if (string.IsNullOrEmpty(key) || !allKeys.Add(key)) continue;
+                        if (string.IsNullOrEmpty(key) || !seenNorm.Add(NormalizeViewerId(key))) continue;
                         string label = !string.IsNullOrEmpty(b.displayName) ? $"{b.displayName} ({key})" : key;
                         viewerOptions.Add(new FloatMenuOption(label, () => { grantViewerKey = key; grantViewerLabel = label; }));
                     }
@@ -197,14 +213,14 @@ namespace ColonyCast
                 {
                     foreach (var kv in reg.balances)
                     {
-                        if (string.IsNullOrEmpty(kv.Key) || !allKeys.Add(kv.Key)) continue;
+                        if (string.IsNullOrEmpty(kv.Key) || !seenNorm.Add(NormalizeViewerId(kv.Key))) continue;
                         string label = $"{kv.Key} ({kv.Value} ag)";
                         string capKey = kv.Key;
                         viewerOptions.Add(new FloatMenuOption(label, () => { grantViewerKey = capKey; grantViewerLabel = label; }));
                     }
                 }
-                if (allKeys.Count > 0)
-                    opts.Add(new FloatMenuOption($"All viewers ({allKeys.Count})", () => { grantViewerKey = "__ALL__"; grantViewerLabel = $"All viewers ({allKeys.Count})"; }));
+                if (seenNorm.Count > 0)
+                    opts.Add(new FloatMenuOption($"All viewers ({seenNorm.Count})", () => { grantViewerKey = "__ALL__"; grantViewerLabel = $"All viewers ({seenNorm.Count})"; }));
                 opts.AddRange(viewerOptions);
                 if (opts.Count == 0)
                     opts.Add(new FloatMenuOption("No viewers synced yet", null));
@@ -216,21 +232,27 @@ namespace ColonyCast
             {
                 if (grantSilverAmount > 0 && grantViewerKey == "__ALL__")
                 {
-                    var allKeys = new HashSet<string>();
+                    var uniqueTargets = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                     var reg = ColonistRegistryComponent.Get();
                     if (reg?.bindings != null)
                         foreach (var b in reg.bindings.Values)
                         {
                             string key = !string.IsNullOrEmpty(b.opaqueId) ? b.opaqueId : (!string.IsNullOrEmpty(b.userId) ? "U" + b.userId : "");
-                            if (!string.IsNullOrEmpty(key)) allKeys.Add(key);
+                            if (string.IsNullOrEmpty(key)) continue;
+                            string norm = NormalizeViewerId(key);
+                            if (!uniqueTargets.ContainsKey(norm)) uniqueTargets[norm] = key;
                         }
                     if (reg?.balances != null)
                         foreach (var kv in reg.balances)
-                            if (!string.IsNullOrEmpty(kv.Key)) allKeys.Add(kv.Key);
+                        {
+                            if (string.IsNullOrEmpty(kv.Key)) continue;
+                            string norm = NormalizeViewerId(kv.Key);
+                            if (!uniqueTargets.ContainsKey(norm)) uniqueTargets[norm] = kv.Key;
+                        }
                     int okCount = 0;
-                    foreach (var key in allKeys)
+                    foreach (var key in uniqueTargets.Values)
                         if (ColonyCastAPI.GrantViewerSilver(key, grantSilverAmount)) okCount++;
-                    Messages.Message($"Granted {grantSilverAmount} silver to {okCount}/{allKeys.Count} viewers.", okCount > 0 ? MessageTypeDefOf.PositiveEvent : MessageTypeDefOf.RejectInput, false);
+                    Messages.Message($"Granted {grantSilverAmount} silver to {okCount}/{uniqueTargets.Count} viewers.", okCount > 0 ? MessageTypeDefOf.PositiveEvent : MessageTypeDefOf.RejectInput, false);
                 }
                 else if (!string.IsNullOrEmpty(grantViewerKey) && grantSilverAmount > 0)
                 {
