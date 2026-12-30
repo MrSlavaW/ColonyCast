@@ -176,11 +176,13 @@ namespace ColonyCast.CustomEvents
                 foreach (var s in ev.steps)
                 {
                     if (s.type == CustomStepType.Raid)
-                        stepsH += 236f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f) + ((s.xenotypePool?.Count ?? 0) * 28f) + ((s.pawnKindPool?.Count ?? 0) * 28f);
+                        stepsH += 264f + ((s.forcedHediffs?.Count ?? 0) * 28f) + ((s.forcedTraits?.Count ?? 0) * 28f) + ((s.xenotypePool?.Count ?? 0) * 28f) + ((s.pawnKindPool?.Count ?? 0) * 28f);
+                    else if (s.type == CustomStepType.PawnEffect)
+                        stepsH += 176f;
                     else if (s.type == CustomStepType.ExistingAction && (s.targetDefName ?? "").StartsWith("custom:"))
-                        stepsH += 144f;
+                        stepsH += 172f;
                     else
-                        stepsH += 116f;
+                        stepsH += 144f;
                 }
             }
             float estH = 320f + stepsH + 240f;
@@ -273,15 +275,19 @@ namespace ColonyCast.CustomEvents
             y += 12f;
 
             // Steps
-            Widgets.Label(new Rect(0f, y, 200f, 22f), $"<b>3. Steps ({ev.steps.Count})</b>");
-            if (Widgets.ButtonText(new Rect(200f, y - 2f, 120f, 24f), "+ Existing Action"))
+            Widgets.Label(new Rect(0f, y, 130f, 22f), $"<b>3. Steps ({ev.steps.Count})</b>");
+            if (Widgets.ButtonText(new Rect(130f, y - 2f, 108f, 24f), "+ Action"))
                 ev.steps.Add(new CustomEventStep { type = CustomStepType.ExistingAction });
-            if (Widgets.ButtonText(new Rect(326f, y - 2f, 84f, 24f), "+ Item"))
+            if (Widgets.ButtonText(new Rect(244f, y - 2f, 76f, 24f), "+ Item"))
                 ev.steps.Add(new CustomEventStep { type = CustomStepType.Item });
-            if (Widgets.ButtonText(new Rect(416f, y - 2f, 102f, 24f), "+ Condition"))
+            if (Widgets.ButtonText(new Rect(326f, y - 2f, 94f, 24f), "+ Condition"))
                 ev.steps.Add(new CustomEventStep { type = CustomStepType.Condition });
-            if (Widgets.ButtonText(new Rect(524f, y - 2f, 84f, 24f), "+ Raid"))
+            if (Widgets.ButtonText(new Rect(426f, y - 2f, 76f, 24f), "+ Raid"))
                 ev.steps.Add(new CustomEventStep { type = CustomStepType.Raid, amount = new ScaledValue { mode = ScaleMode.ThreatPointsScale, value = 1f } });
+            if (Widgets.ButtonText(new Rect(508f, y - 2f, 80f, 24f), "+ Quest"))
+                ev.steps.Add(new CustomEventStep { type = CustomStepType.Quest, amount = new ScaledValue { mode = ScaleMode.ThreatPointsScale, value = 1f } });
+            if (Widgets.ButtonText(new Rect(594f, y - 2f, 104f, 24f), "+ Pawn Effect"))
+                ev.steps.Add(new CustomEventStep { type = CustomStepType.PawnEffect });
             y += 32f;
 
             Map currentMap = Find.CurrentMap;
@@ -289,10 +295,12 @@ namespace ColonyCast.CustomEvents
             {
                 var step = ev.steps[i];
                 bool isRaid = step.type == CustomStepType.Raid;
+                bool isPawnEff = step.type == CustomStepType.PawnEffect;
                 bool isNestedCustom = step.type == CustomStepType.ExistingAction && (step.targetDefName ?? "").StartsWith("custom:");
                 float cardH = isRaid
-                    ? 226f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f) + ((step.xenotypePool?.Count ?? 0) * 28f) + ((step.pawnKindPool?.Count ?? 0) * 28f)
-                    : isNestedCustom ? 136f : 108f;
+                    ? 254f + ((step.forcedHediffs?.Count ?? 0) * 28f) + ((step.forcedTraits?.Count ?? 0) * 28f) + ((step.xenotypePool?.Count ?? 0) * 28f) + ((step.pawnKindPool?.Count ?? 0) * 28f)
+                    : isPawnEff ? 166f
+                    : isNestedCustom ? 164f : 136f;
                 Rect card = new Rect(0f, y, contentW, cardH);
                 Widgets.DrawBoxSolid(card, new Color(1f, 1f, 1f, 0.05f));
                 Widgets.DrawBox(card);
@@ -392,9 +400,52 @@ namespace ColonyCast.CustomEvents
                 Widgets.Label(new Rect(rx3, y + 72f, 36f, 22f), "Tag:");
                 step.tag = Widgets.TextField(new Rect(rx3 + 38f, y + 70f, 130f, 24f), step.tag ?? "");
 
+                // Cyclic repeat row (runs while parent EndCondition is active)
+                float ryRep = y + 102f;
+                Widgets.Label(new Rect(8f, ryRep + 2f, 76f, 22f), "Repeat (s):");
+                IntField(new Rect(86f, ryRep, 58f, 24f), $"{ev.id}_{i}_rep", ref step.repeatEverySeconds, 0);
+                Widgets.Label(new Rect(152f, ryRep + 2f, 72f, 22f), "Max (0=∞):");
+                IntField(new Rect(226f, ryRep, 48f, 24f), $"{ev.id}_{i}_mrep", ref step.maxRepeats, 0);
+                if (step.repeatEverySeconds > 0 && ev.endCondition == EndConditionType.Immediate)
+                {
+                    GUI.color = new Color(1f, 0.78f, 0.25f);
+                    Widgets.Label(new Rect(284f, ryRep + 2f, 280f, 22f), "⚠ Set End condition below for Repeat");
+                    GUI.color = Color.white;
+                }
+
+                if (isPawnEff)
+                {
+                    float ryPe = y + 132f;
+                    if (Widgets.ButtonText(new Rect(8f, ryPe, 118f, 24f), $"Kind: {step.pawnEffectKind}"))
+                    {
+                        var kinds = (PawnEffectKind[])Enum.GetValues(typeof(PawnEffectKind));
+                        Find.WindowStack.Add(new FloatMenu(kinds.Select(k => new FloatMenuOption(k.ToString(), () => { step.pawnEffectKind = k; step.targetDefName = ""; step.targetLabel = ""; })).ToList()));
+                    }
+                    if (Widgets.ButtonText(new Rect(132f, ryPe, 148f, 24f), $"Target: {step.pawnTargetMode}"))
+                    {
+                        var modes = (PawnTargetMode[])Enum.GetValues(typeof(PawnTargetMode));
+                        Find.WindowStack.Add(new FloatMenu(modes.Select(m => new FloatMenuOption(m.ToString(), () => step.pawnTargetMode = m)).ToList()));
+                    }
+                    if (step.pawnTargetMode == PawnTargetMode.AllWithTag)
+                    {
+                        Widgets.Label(new Rect(288f, ryPe + 2f, 34f, 22f), "Tag:");
+                        step.pawnTargetTag = Widgets.TextField(new Rect(324f, ryPe, 96f, 24f), step.pawnTargetTag ?? "");
+                    }
+                    if (step.pawnEffectKind == PawnEffectKind.Hediff)
+                    {
+                        float px = step.pawnTargetMode == PawnTargetMode.AllWithTag ? 428f : 288f;
+                        string pLabel = string.IsNullOrEmpty(step.bodyPartDefName) ? "Part: Auto" : $"Part: {step.bodyPartDefName}";
+                        if (Widgets.ButtonText(new Rect(px, ryPe, 120f, 24f), pLabel))
+                            OpenSimpleDefPicker("Pick Body Part", DefDatabase<BodyPartDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "BodyPart" }).ToList(), e => step.bodyPartDefName = e.Id);
+                        bool permPe = step.pawnEffectPermanent;
+                        Widgets.CheckboxLabeled(new Rect(px + 126f, ryPe, 66f, 24f), "Perm", ref permPe);
+                        step.pawnEffectPermanent = permPe;
+                    }
+                }
+
                 if (isNestedCustom)
                 {
-                    float ryNested = y + 102f;
+                    float ryNested = y + 132f;
                     GUI.color = new Color(1f, 0.78f, 0.25f);
                     Widgets.Label(new Rect(8f, ryNested + 2f, 290f, 22f), "⚠ Nested custom event (cycle guard active)");
                     GUI.color = Color.white;
@@ -405,7 +456,7 @@ namespace ColonyCast.CustomEvents
                 // Raid modifier rows
                 if (isRaid)
                 {
-                    float ryCount = y + 102f;
+                    float ryCount = y + 132f;
                     if (step.raidCount == null) step.raidCount = new ScaledValue { mode = ScaleMode.Fixed, value = 1f };
                     Widgets.Label(new Rect(8f, ryCount + 2f, 58f, 22f), "Raids:");
                     if (Widgets.ButtonText(new Rect(66f, ryCount, 130f, 24f), step.raidCount.mode.ToString()))
@@ -419,7 +470,7 @@ namespace ColonyCast.CustomEvents
                     Widgets.Label(new Rect(276f, ryCount + 2f, 180f, 22f), rPreview > 10f ? $"→ {rPreview:0.#} raids (HIGH!)" : $"→ now: {rPreview:0.#} raid(s)");
                     GUI.color = Color.white;
 
-                    float ry4 = y + 134f;
+                    float ry4 = y + 164f;
                     if (Widgets.ButtonText(new Rect(8f, ry4, 175f, 24f), string.IsNullOrEmpty(step.raidStrategyDefName) ? "Strategy: Auto" : $"Strat: {step.raidStrategyDefName}"))
                         OpenSimpleDefPicker("Pick Raid Strategy", DefDatabase<RaidStrategyDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Strategy" }).ToList(), e => step.raidStrategyDefName = e.Id);
                     if (Widgets.ButtonText(new Rect(189f, ry4, 175f, 24f), string.IsNullOrEmpty(step.arrivalModeDefName) ? "Arrival: Auto" : $"Arr: {step.arrivalModeDefName}"))
@@ -427,7 +478,7 @@ namespace ColonyCast.CustomEvents
                     if (Widgets.ButtonText(new Rect(370f, ry4, 185f, 24f), string.IsNullOrEmpty(step.factionDefName) ? "Faction: Any hostile" : $"Fac: {step.factionDefName}"))
                         OpenSimpleDefPicker("Pick Hostile Faction", DefDatabase<FactionDef>.AllDefsListForReading.Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Faction" }).ToList(), e => step.factionDefName = e.Id);
 
-                    float ry5 = y + 166f;
+                    float ry5 = y + 196f;
                     bool nonHumanOnly = step.pawnKindPool != null
                         && step.pawnKindPool.Any(p => !string.IsNullOrEmpty(p.pawnKindDefName))
                         && step.pawnKindPool.Where(p => !string.IsNullOrEmpty(p.pawnKindDefName))
@@ -608,7 +659,9 @@ namespace ColonyCast.CustomEvents
                     Widgets.Label(new Rect(0f, y + 3f, 110f, 22f), "Duration (days):");
                     FloatField(new Rect(112f, y, 64f, 24f), ev.id + "_dur", ref ev.endDurationDays);
                 }
-                else if (ev.endCondition == EndConditionType.UntilTaggedPawnsNeutralized || ev.endCondition == EndConditionType.UntilTaggedConditionEnds)
+                else if (ev.endCondition == EndConditionType.UntilTaggedPawnsNeutralized
+                    || ev.endCondition == EndConditionType.UntilTaggedConditionEnds
+                    || ev.endCondition == EndConditionType.UntilTaggedQuestEnded)
                 {
                     Widgets.Label(new Rect(0f, y + 3f, 110f, 22f), "Watch tag:");
                     ev.endConditionTag = Widgets.TextField(new Rect(112f, y, 140f, 24f), ev.endConditionTag ?? "");
@@ -666,6 +719,38 @@ namespace ColonyCast.CustomEvents
                     .OrderBy(e => e.Label)
                     .ToList();
                 Find.WindowStack.Add(new DefPickerWindow("Pick Condition", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+            }
+            else if (step.type == CustomStepType.Quest)
+            {
+                var entries = DefDatabase<QuestScriptDef>.AllDefsListForReading
+                    .Select(d => new DefPickerEntry { Id = d.defName, Label = d.defName, Category = "Quest" })
+                    .OrderBy(e => e.Label)
+                    .ToList();
+                Find.WindowStack.Add(new DefPickerWindow("Pick Quest (QuestScriptDef)", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+            }
+            else if (step.type == CustomStepType.PawnEffect)
+            {
+                if (step.pawnEffectKind == PawnEffectKind.Inspiration)
+                {
+                    var entries = DefDatabase<InspirationDef>.AllDefsListForReading
+                        .Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Inspiration" })
+                        .OrderBy(e => e.Label).ToList();
+                    Find.WindowStack.Add(new DefPickerWindow("Pick Inspiration", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+                }
+                else if (step.pawnEffectKind == PawnEffectKind.MentalState)
+                {
+                    var entries = DefDatabase<MentalStateDef>.AllDefsListForReading
+                        .Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "MentalState" })
+                        .OrderBy(e => e.Label).ToList();
+                    Find.WindowStack.Add(new DefPickerWindow("Pick Mental State", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+                }
+                else
+                {
+                    var entries = DefDatabase<HediffDef>.AllDefsListForReading
+                        .Select(d => new DefPickerEntry { Id = d.defName, Label = d.label ?? d.defName, Category = "Hediff" })
+                        .OrderBy(e => e.Label).ToList();
+                    Find.WindowStack.Add(new DefPickerWindow("Pick Hediff / Implant", entries, e => { step.targetDefName = e.Id; step.targetLabel = e.Label; }));
+                }
             }
         }
 

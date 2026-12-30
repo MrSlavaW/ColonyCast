@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using RimWorld;
+using RimWorld.QuestGen;
 using Verse;
 using Verse.AI.Group;
 
@@ -81,7 +82,12 @@ namespace ColonyCast.CustomEvents
                 if (step == null) continue;
                 if (step.chancePct < 100 && Rand.Range(1, 101) > step.chancePct) continue;
 
-                if (step.delaySeconds <= 0 || scheduler == null)
+                if (step.repeatEverySeconds > 0 && activeCtx != null && scheduler != null)
+                {
+                    int firstTick = currentTick + Math.Max(0, step.delaySeconds) * 60;
+                    scheduler.RegisterPeriodicStep(step, boughtBy, activeCtx.instanceId, firstTick);
+                }
+                else if (step.delaySeconds <= 0 || scheduler == null)
                 {
                     ExecuteStep(step, boughtBy, map, activeCtx, depth, maxDepth);
                 }
@@ -110,6 +116,12 @@ namespace ColonyCast.CustomEvents
                         break;
                     case CustomStepType.Raid:
                         ExecuteRaidStep(step, boughtBy, map, activeCtx);
+                        break;
+                    case CustomStepType.Quest:
+                        ExecuteQuestStep(step, map, activeCtx);
+                        break;
+                    case CustomStepType.PawnEffect:
+                        ExecutePawnEffectStep(step, boughtBy, map, activeCtx);
                         break;
                 }
             }
@@ -194,6 +206,116 @@ namespace ColonyCast.CustomEvents
             var cond = GameConditionMaker.MakeCondition(condDef, ticks);
             map.gameConditionManager.RegisterCondition(cond);
             activeCtx?.AddTrackedCondition(step.tag, condDef.defName);
+        }
+
+        private static void ExecuteQuestStep(CustomEventStep step, Map map, ActiveCustomEvent activeCtx)
+        {
+            if (string.IsNullOrEmpty(step.targetDefName)) return;
+            var script = DefDatabase<QuestScriptDef>.GetNamedSilentFail(step.targetDefName);
+            if (script == null)
+            {
+                Log.Warning($"ColonyCast: QuestStep missing QuestScriptDef '{step.targetDefName}'.");
+                return;
+            }
+            var slate = new Slate();
+            float pts = step.amount?.EvaluateFloat(map) ?? StorytellerUtility.DefaultThreatPointsNow(map);
+            slate.Set("points", Math.Max(35f, pts));
+            slate.Set("map", map);
+            if (!script.CanRun(slate, map))
+            {
+                Log.Warning($"ColonyCast: Quest '{script.defName}' CanRun returned false on current map.");
+                return;
+            }
+            var quest = QuestUtility.GenerateQuestAndMakeAvailable(script, slate);
+            if (quest != null)
+            {
+                QuestUtility.SendLetterQuestAvailable(quest);
+                activeCtx?.AddTrackedQuest(quest, step.tag);
+            }
+        }
+
+        private static void ExecutePawnEffectStep(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx)
+        {
+            if (string.IsNullOrEmpty(step.targetDefName)) return;
+            var targets = ResolveEffectTargets(step, boughtBy, map, activeCtx);
+            if (targets.Count == 0) return;
+
+            foreach (var pawn in targets)
+            {
+                if (pawn == null || pawn.Dead) continue;
+                switch (step.pawnEffectKind)
+                {
+                    case PawnEffectKind.Hediff:
+                        var hDef = DefDatabase<HediffDef>.GetNamedSilentFail(step.targetDefName);
+                        if (hDef == null || pawn.health == null) continue;
+                        foreach (var part in ResolveTargetParts(pawn, hDef, step.bodyPartDefName, step.bodyPartSide))
+                        {
+                            var h = pawn.health.AddHediff(hDef, part);
+                            if (step.pawnEffectPermanent && h != null)
+                            {
+                                var comp = h.TryGetComp<HediffComp_Disappears>();
+                                if (comp != null) comp.ticksToDisappear = int.MaxValue / 2;
+                            }
+                        }
+                        break;
+                    case PawnEffectKind.Inspiration:
+                        var iDef = DefDatabase<InspirationDef>.GetNamedSilentFail(step.targetDefName);
+                        if (iDef != null) pawn.mindState?.inspirationHandler?.TryStartInspiration(iDef);
+                        break;
+                    case PawnEffectKind.MentalState:
+                        var mDef = DefDatabase<MentalStateDef>.GetNamedSilentFail(step.targetDefName);
+                        if (mDef != null) pawn.mindState?.mentalStateHandler?.TryStartMentalState(mDef);
+                        break;
+                }
+            }
+        }
+
+        private static List<Pawn> ResolveEffectTargets(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx)
+        {
+            var result = new List<Pawn>();
+            int amt = Math.Max(1, step.amount?.EvaluateInt(map) ?? 1);
+            switch (step.pawnTargetMode)
+            {
+                case PawnTargetMode.AllColonists:
+                    result.AddRange(map.mapPawns.FreeColonistsSpawned.Where(p => !p.Dead));
+                    break;
+                case PawnTargetMode.BoundToBuyer:
+                    var reg = ColonistRegistryComponent.Get();
+                    if (reg?.bindings != null && !string.IsNullOrEmpty(boughtBy))
+                    {
+                        var binding = reg.bindings.Values.FirstOrDefault(b =>
+                            string.Equals(b.displayName, boughtBy, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(b.opaqueId, boughtBy, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(b.userId, boughtBy, StringComparison.OrdinalIgnoreCase));
+                        if (binding != null)
+                        {
+                            var pawn = map.mapPawns.FreeColonistsSpawned.FirstOrDefault(p => p.ThingID == binding.thingId);
+                            if (pawn != null) result.Add(pawn);
+                        }
+                    }
+                    break;
+                case PawnTargetMode.AllWithTag:
+                    if (activeCtx != null)
+                    {
+                        for (int i = 0; i < activeCtx.trackedPawns.Count; i++)
+                        {
+                            string t = i < activeCtx.trackedPawnTags.Count ? activeCtx.trackedPawnTags[i] : "";
+                            if (string.IsNullOrEmpty(step.pawnTargetTag) || t == step.pawnTargetTag)
+                            {
+                                var p = activeCtx.trackedPawns[i];
+                                if (p != null && p.Spawned && !p.Dead) result.Add(p);
+                            }
+                        }
+                    }
+                    break;
+                case PawnTargetMode.RandomPrisoner:
+                    result.AddRange(map.mapPawns.PrisonersOfColonySpawned.InRandomOrder().Take(amt));
+                    break;
+                default:
+                    result.AddRange(map.mapPawns.FreeColonistsSpawned.Where(p => !p.Dead).InRandomOrder().Take(amt));
+                    break;
+            }
+            return result;
         }
 
         private static void ExecuteRaidStep(CustomEventStep step, string boughtBy, Map map, ActiveCustomEvent activeCtx)

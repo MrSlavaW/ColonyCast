@@ -98,7 +98,25 @@ namespace ColonyCast.CustomEvents
         ExistingAction = 0,
         Item = 1,
         Condition = 2,
-        Raid = 3
+        Raid = 3,
+        Quest = 4,
+        PawnEffect = 5
+    }
+
+    public enum PawnTargetMode
+    {
+        RandomColonist = 0,
+        AllColonists = 1,
+        BoundToBuyer = 2,
+        AllWithTag = 3,
+        RandomPrisoner = 4
+    }
+
+    public enum PawnEffectKind
+    {
+        Hediff = 0,
+        Inspiration = 1,
+        MentalState = 2
     }
 
     public enum EndConditionType
@@ -107,7 +125,8 @@ namespace ColonyCast.CustomEvents
         AfterDuration = 1,
         UntilTaggedPawnsNeutralized = 2,
         UntilNoHostilesOnMap = 3,
-        UntilTaggedConditionEnds = 4
+        UntilTaggedConditionEnds = 4,
+        UntilTaggedQuestEnded = 5
     }
 
     public enum ItemDeliveryMode
@@ -200,6 +219,18 @@ namespace ColonyCast.CustomEvents
         public int chancePct = 100;
         public int maxRecursion = 3;        // Max nested custom-event depth when calling another CustomEventAction
 
+        // Periodic/cyclic execution while parent event is active (Phase 4)
+        public int repeatEverySeconds = 0;  // 0 = run once; >0 = repeat while parent event stays active
+        public int maxRepeats = 0;          // 0 = unlimited until EndCondition
+
+        // PawnEffect step fields (Phase 4)
+        public PawnTargetMode pawnTargetMode = PawnTargetMode.RandomColonist;
+        public string pawnTargetTag = "";
+        public PawnEffectKind pawnEffectKind = PawnEffectKind.Hediff;
+        public bool pawnEffectPermanent = true;
+        public string bodyPartDefName = "";
+        public string bodyPartSide = "auto";
+
         // Raid modifiers (Phase 2)
         public string raidStrategyDefName = "";
         public string arrivalModeDefName = "";
@@ -231,6 +262,14 @@ namespace ColonyCast.CustomEvents
                 tag = tag,
                 chancePct = chancePct,
                 maxRecursion = maxRecursion,
+                repeatEverySeconds = repeatEverySeconds,
+                maxRepeats = maxRepeats,
+                pawnTargetMode = pawnTargetMode,
+                pawnTargetTag = pawnTargetTag,
+                pawnEffectKind = pawnEffectKind,
+                pawnEffectPermanent = pawnEffectPermanent,
+                bodyPartDefName = bodyPartDefName,
+                bodyPartSide = bodyPartSide,
                 raidStrategyDefName = raidStrategyDefName,
                 arrivalModeDefName = arrivalModeDefName,
                 factionDefName = factionDefName,
@@ -270,6 +309,14 @@ namespace ColonyCast.CustomEvents
             Scribe_Values.Look(ref tag, "tag", "");
             Scribe_Values.Look(ref chancePct, "chancePct", 100);
             Scribe_Values.Look(ref maxRecursion, "maxRecursion", 3);
+            Scribe_Values.Look(ref repeatEverySeconds, "repeatEverySeconds", 0);
+            Scribe_Values.Look(ref maxRepeats, "maxRepeats", 0);
+            Scribe_Values.Look(ref pawnTargetMode, "pawnTargetMode", PawnTargetMode.RandomColonist);
+            Scribe_Values.Look(ref pawnTargetTag, "pawnTargetTag", "");
+            Scribe_Values.Look(ref pawnEffectKind, "pawnEffectKind", PawnEffectKind.Hediff);
+            Scribe_Values.Look(ref pawnEffectPermanent, "pawnEffectPermanent", true);
+            Scribe_Values.Look(ref bodyPartDefName, "bodyPartDefName", "");
+            Scribe_Values.Look(ref bodyPartSide, "bodyPartSide", "auto");
             Scribe_Values.Look(ref raidStrategyDefName, "raidStrategyDefName", "");
             Scribe_Values.Look(ref arrivalModeDefName, "arrivalModeDefName", "");
             Scribe_Values.Look(ref factionDefName, "factionDefName", "");

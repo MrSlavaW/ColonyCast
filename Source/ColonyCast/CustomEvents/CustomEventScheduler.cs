@@ -21,6 +21,26 @@ namespace ColonyCast.CustomEvents
         }
     }
 
+    public class PeriodicCustomStep : IExposable
+    {
+        public CustomEventStep step;
+        public string boughtBy;
+        public string activeEventId;
+        public int nextRunTick;
+        public int runsDone;
+        public int maxRepeats;
+
+        public void ExposeData()
+        {
+            Scribe_Deep.Look(ref step, "step");
+            Scribe_Values.Look(ref boughtBy, "boughtBy");
+            Scribe_Values.Look(ref activeEventId, "activeEventId");
+            Scribe_Values.Look(ref nextRunTick, "nextRunTick", 0);
+            Scribe_Values.Look(ref runsDone, "runsDone", 0);
+            Scribe_Values.Look(ref maxRepeats, "maxRepeats", 0);
+        }
+    }
+
     public class ActiveCustomEvent : IExposable
     {
         public string instanceId;
@@ -34,12 +54,11 @@ namespace ColonyCast.CustomEvents
         public string endLetterTitle = "";
         public string endLetterText = "";
 
-        // Tracked pawn references (auto-pruned when dead/downed/captured/despawned)
         public List<Pawn> trackedPawns = new List<Pawn>();
         public List<string> trackedPawnTags = new List<string>();
-
-        // Tracked condition defNames paired with their step tag (tag|defName)
         public List<string> trackedConditions = new List<string>();
+        public List<Quest> trackedQuests = new List<Quest>();
+        public List<string> trackedQuestTags = new List<string>();
 
         public void AddTrackedPawn(Pawn pawn, string tag)
         {
@@ -52,6 +71,13 @@ namespace ColonyCast.CustomEvents
         {
             if (string.IsNullOrEmpty(defName)) return;
             trackedConditions.Add($"{tag ?? ""}|{defName}");
+        }
+
+        public void AddTrackedQuest(Quest quest, string tag)
+        {
+            if (quest == null) return;
+            trackedQuests.Add(quest);
+            trackedQuestTags.Add(tag ?? "");
         }
 
         public void ExposeData()
@@ -69,15 +95,20 @@ namespace ColonyCast.CustomEvents
             Scribe_Collections.Look(ref trackedPawns, "trackedPawns", LookMode.Reference);
             Scribe_Collections.Look(ref trackedPawnTags, "trackedPawnTags", LookMode.Value);
             Scribe_Collections.Look(ref trackedConditions, "trackedConditions", LookMode.Value);
+            Scribe_Collections.Look(ref trackedQuests, "trackedQuests", LookMode.Reference);
+            Scribe_Collections.Look(ref trackedQuestTags, "trackedQuestTags", LookMode.Value);
             if (trackedPawns == null) trackedPawns = new List<Pawn>();
             if (trackedPawnTags == null) trackedPawnTags = new List<string>();
             if (trackedConditions == null) trackedConditions = new List<string>();
+            if (trackedQuests == null) trackedQuests = new List<Quest>();
+            if (trackedQuestTags == null) trackedQuestTags = new List<string>();
         }
     }
 
     public class CustomEventScheduler : GameComponent
     {
         public List<ScheduledCustomStep> scheduled = new List<ScheduledCustomStep>();
+        public List<PeriodicCustomStep> periodic = new List<PeriodicCustomStep>();
         public List<ActiveCustomEvent> activeEvents = new List<ActiveCustomEvent>();
 
         public CustomEventScheduler(Game game)
@@ -101,6 +132,20 @@ namespace ColonyCast.CustomEvents
             });
         }
 
+        public void RegisterPeriodicStep(CustomEventStep step, string boughtBy, string activeEventId, int firstRunTick)
+        {
+            if (step == null || step.repeatEverySeconds <= 0) return;
+            periodic.Add(new PeriodicCustomStep
+            {
+                step = step.Clone(),
+                boughtBy = boughtBy,
+                activeEventId = activeEventId,
+                nextRunTick = firstRunTick,
+                runsDone = 0,
+                maxRepeats = step.maxRepeats
+            });
+        }
+
         public void RegisterActiveEvent(ActiveCustomEvent ev)
         {
             if (ev != null) activeEvents.Add(ev);
@@ -112,7 +157,7 @@ namespace ColonyCast.CustomEvents
             return activeEvents.FirstOrDefault(e => e.instanceId == instanceId);
         }
 
-        public int ActiveCount => (scheduled?.Count ?? 0) + (activeEvents?.Count ?? 0);
+        public int ActiveCount => (scheduled?.Count ?? 0) + (periodic?.Count ?? 0) + (activeEvents?.Count ?? 0);
 
         public void StopAll()
         {
@@ -120,11 +165,10 @@ namespace ColonyCast.CustomEvents
             if (map != null)
             {
                 foreach (var ev in activeEvents)
-                {
                     RemoveLinkedConditions(ev, map, removeAll: true);
-                }
             }
             scheduled.Clear();
+            periodic.Clear();
             activeEvents.Clear();
         }
 
@@ -132,8 +176,10 @@ namespace ColonyCast.CustomEvents
         {
             base.ExposeData();
             Scribe_Collections.Look(ref scheduled, "scheduledCustomSteps", LookMode.Deep);
+            Scribe_Collections.Look(ref periodic, "periodicCustomSteps", LookMode.Deep);
             Scribe_Collections.Look(ref activeEvents, "activeCustomEvents", LookMode.Deep);
             if (scheduled == null) scheduled = new List<ScheduledCustomStep>();
+            if (periodic == null) periodic = new List<PeriodicCustomStep>();
             if (activeEvents == null) activeEvents = new List<ActiveCustomEvent>();
         }
 
@@ -150,33 +196,44 @@ namespace ColonyCast.CustomEvents
             for (int i = scheduled.Count - 1; i >= 0; i--)
             {
                 var item = scheduled[i];
-                if (item == null || item.step == null)
-                {
-                    scheduled.RemoveAt(i);
-                    continue;
-                }
+                if (item == null || item.step == null) { scheduled.RemoveAt(i); continue; }
                 if (now >= item.executeAtTick)
                 {
                     scheduled.RemoveAt(i);
-                    var activeCtx = FindActiveEvent(item.activeEventId);
-                    CustomEventExecutor.ExecuteStep(item.step, item.boughtBy, map, activeCtx);
+                    CustomEventExecutor.ExecuteStep(item.step, item.boughtBy, map, FindActiveEvent(item.activeEventId));
                 }
             }
 
-            // 2. Check active event end conditions (~every 1s)
+            // 2. Run periodic steps while their parent active event is still alive
+            for (int i = periodic.Count - 1; i >= 0; i--)
+            {
+                var p = periodic[i];
+                if (p == null || p.step == null || p.step.repeatEverySeconds <= 0) { periodic.RemoveAt(i); continue; }
+                var ctx = FindActiveEvent(p.activeEventId);
+                if (ctx == null) { periodic.RemoveAt(i); continue; }
+                if (p.maxRepeats > 0 && p.runsDone >= p.maxRepeats) { periodic.RemoveAt(i); continue; }
+                if (now >= p.nextRunTick)
+                {
+                    p.runsDone++;
+                    p.nextRunTick = now + p.step.repeatEverySeconds * 60;
+                    CustomEventExecutor.ExecuteStep(p.step, p.boughtBy, map, ctx);
+                }
+            }
+
+            // 3. Check active event end conditions (~every 1s)
             if (now % 60 != 0 || activeEvents.Count == 0) return;
             for (int i = activeEvents.Count - 1; i >= 0; i--)
             {
                 var ev = activeEvents[i];
                 if (ev == null) { activeEvents.RemoveAt(i); continue; }
 
-                // Don't conclude an event while it still has pending delayed steps
                 bool hasPending = scheduled.Any(s => s.activeEventId == ev.instanceId);
                 if (hasPending) continue;
 
                 if (ShouldEnd(ev, map, now))
                 {
                     activeEvents.RemoveAt(i);
+                    periodic.RemoveAll(p => p.activeEventId == ev.instanceId);
                     ResolveEventEnd(ev, map);
                 }
             }
@@ -221,6 +278,21 @@ namespace ColonyCast.CustomEvents
                             return false;
                     }
                     return true;
+                case EndConditionType.UntilTaggedQuestEnded:
+                    string qTag = ev.endConditionTag ?? "";
+                    bool anyQuestActive = false;
+                    for (int i = 0; i < ev.trackedQuests.Count; i++)
+                    {
+                        var q = ev.trackedQuests[i];
+                        string tag = i < ev.trackedQuestTags.Count ? ev.trackedQuestTags[i] : "";
+                        if (!string.IsNullOrEmpty(qTag) && tag != qTag) continue;
+                        if (q != null && (q.State == QuestState.NotYetAccepted || q.State == QuestState.Ongoing))
+                        {
+                            anyQuestActive = true;
+                            break;
+                        }
+                    }
+                    return !anyQuestActive;
                 default:
                     return true;
             }
