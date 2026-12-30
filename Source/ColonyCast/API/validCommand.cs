@@ -31,7 +31,7 @@ namespace ColonyCast
 
     public class ValidCommandPayloadGenerator
     {
-        private int chunkSize = 1000;
+        private int chunkSize = 150;
         private int totalPackets = 0;
         private int packetNumber = 0;
         public ValidCommandPayloadGenerator(List<ValidCommand> commands)
