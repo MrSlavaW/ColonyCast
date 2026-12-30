@@ -400,7 +400,7 @@ app.MapGet("/channelpoints/connect", (HttpRequest req) =>
     string url = "https://id.twitch.tv/oauth2/authorize?response_type=code"
         + "&client_id=" + Uri.EscapeDataString(appClientId)
         + "&redirect_uri=" + Uri.EscapeDataString(ChannelPointsRedirectUri(req))
-        + "&scope=channel%3Aread%3Aredemptions"
+        + "&scope=channel%3Aread%3Aredemptions+channel%3Amanage%3Aredemptions"
         + "&state=" + Uri.EscapeDataString(state);
     return Results.Redirect(url);
 });
@@ -641,6 +641,88 @@ app.MapPost("/mod/purchase-limit/reset", (HttpRequest req) =>
     string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
     store.Channel(chId).ResetStreamPurchases();
     return Results.Ok(new { success = true });
+});
+
+// ---- Channel Points Helix management (mod-authed) --------------------------
+
+app.MapGet("/mod/channel-points/status", (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    var tok = store.GetChannelToken(chId);
+    bool connected = tok != null;
+    bool hasManage = tok != null && (tok.Scope ?? "").Contains("channel:manage:redemptions");
+    return Results.Ok(new { connected, hasManageScope = hasManage, eventsubEnabled = channelPoints.Enabled });
+});
+
+app.MapPost("/mod/channel-points/reward", async (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    var body = await req.ReadFromJsonAsync<ModChannelPointRewardRequest>();
+    if (body == null || string.IsNullOrEmpty(body.actionHash) || string.IsNullOrEmpty(body.title))
+        return Results.BadRequest(new { error = "actionHash and title required" });
+
+    var tok = store.GetChannelToken(chId);
+    if (tok == null) return Results.Json(new { error = "not_connected", message = "Connect Channel Points first via Twitch OAuth." }, statusCode: 409);
+    if (!(tok.Scope ?? "").Contains("channel:manage:redemptions"))
+        return Results.Json(new { error = "missing_scope", message = "Reconnect Channel Points to grant channel:manage:redemptions." }, statusCode: 403);
+    if (string.IsNullOrWhiteSpace(appClientId))
+        return Results.Json(new { error = "oauth_not_configured" }, statusCode: 503);
+
+    int cost = Math.Max(1, body.cost);
+    using var http = new HttpClient();
+    http.DefaultRequestHeaders.Add("Client-Id", appClientId);
+    http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", tok.AccessToken);
+
+    var payload = new Dictionary<string, object?>
+    {
+        ["title"] = body.title.Length > 45 ? body.title[..45] : body.title,
+        ["cost"] = cost,
+        ["prompt"] = string.IsNullOrEmpty(body.prompt) ? null : (body.prompt.Length > 200 ? body.prompt[..200] : body.prompt),
+        ["is_enabled"] = body.isEnabled
+    };
+
+    HttpResponseMessage resp;
+    string url = "https://api.twitch.tv/helix/channel_points/custom_rewards?broadcaster_id=" + Uri.EscapeDataString(chId);
+    if (!string.IsNullOrEmpty(body.rewardId))
+    {
+        resp = await http.PatchAsJsonAsync(url + "&id=" + Uri.EscapeDataString(body.rewardId), payload);
+    }
+    else
+    {
+        resp = await http.PostAsJsonAsync(url, payload);
+    }
+
+    string raw = await resp.Content.ReadAsStringAsync();
+    if (!resp.IsSuccessStatusCode)
+        return Results.Json(new { error = "twitch_error", status = (int)resp.StatusCode, details = raw }, statusCode: 502);
+
+    using var doc = System.Text.Json.JsonDocument.Parse(raw);
+    string? rewardId = doc.RootElement.TryGetProperty("data", out var data) && data.GetArrayLength() > 0
+        ? data[0].GetProperty("id").GetString()
+        : body.rewardId;
+
+    if (!string.IsNullOrEmpty(rewardId))
+        store.Channel(chId).UpsertChannelPointReward(rewardId, body.title, body.actionHash, 1);
+
+    return Results.Ok(new { rewardId, cost, isEnabled = body.isEnabled });
+});
+
+app.MapDelete("/mod/channel-points/reward", async (HttpRequest req) =>
+{
+    string? chId = ModTokenChannel(req); if (chId == null) return Results.Unauthorized();
+    string rewardId = req.Query["rewardId"].ToString();
+    string title = req.Query["title"].ToString();
+    var tok = store.GetChannelToken(chId);
+    if (tok != null && !string.IsNullOrEmpty(rewardId) && (tok.Scope ?? "").Contains("channel:manage:redemptions") && !string.IsNullOrWhiteSpace(appClientId))
+    {
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.Add("Client-Id", appClientId);
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", tok.AccessToken);
+        string url = $"https://api.twitch.tv/helix/channel_points/custom_rewards?broadcaster_id={Uri.EscapeDataString(chId)}&id={Uri.EscapeDataString(rewardId)}";
+        await http.DeleteAsync(url);
+    }
+    bool deleted = store.Channel(chId).DeleteChannelPointReward(string.IsNullOrEmpty(rewardId) ? null : rewardId, string.IsNullOrEmpty(title) ? null : title);
+    return Results.Ok(new { deleted });
 });
 
 // ---- Colonists (mod roster sync + extension roster) -------------------------
@@ -1444,6 +1526,16 @@ public sealed class CommandDto
     public string? boughtBy { get; set; }
     public string? colonyId { get; set; } // server-internal queue scoping
     public string? buyerKey { get; set; } // stable buyer identity ("o:<opaque>" / "u:<id>") for refunds; null for poll wins
+}
+
+public sealed class ModChannelPointRewardRequest
+{
+    public string? rewardId { get; set; }
+    public string? actionHash { get; set; }
+    public string? title { get; set; }
+    public string? prompt { get; set; }
+    public int cost { get; set; } = 100;
+    public bool isEnabled { get; set; } = true;
 }
 
 public sealed class ChannelPointRewardRequest

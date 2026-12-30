@@ -316,6 +316,25 @@ namespace ColonyCast.CustomEvents
         public string endLetterTitle = "";
         public string endLetterText = "";
 
+        // Channel Points reward sync
+        public int pointsPrice = 0;               // 0 = follow silver price
+        public bool pointsUseMultiplier = false;  // true = silver * pointsMultiplier
+        public float pointsMultiplier = 1f;
+        public string linkedRewardId = "";
+        public bool pointsEnabled = true;
+
+        public int EffectivePointsCost()
+        {
+            int raw;
+            if (pointsUseMultiplier)
+                raw = (int)Math.Round(Math.Max(0, costSilverStore) * Math.Max(0.01f, pointsMultiplier));
+            else if (pointsPrice > 0)
+                raw = pointsPrice;
+            else
+                raw = Math.Max(0, costSilverStore);
+            return Math.Max(1, raw); // Twitch API minimum is 1 point
+        }
+
         public string ActionHash => "custom:" + (string.IsNullOrEmpty(id) ? "unknown" : id);
 
         public CustomEventDef Clone()
@@ -339,6 +358,11 @@ namespace ColonyCast.CustomEvents
                 removeConditionTag = removeConditionTag,
                 endLetterTitle = endLetterTitle,
                 endLetterText = endLetterText,
+                pointsPrice = pointsPrice,
+                pointsUseMultiplier = pointsUseMultiplier,
+                pointsMultiplier = pointsMultiplier,
+                linkedRewardId = linkedRewardId,
+                pointsEnabled = pointsEnabled,
                 steps = new List<CustomEventStep>()
             };
             if (steps != null)
@@ -368,6 +392,11 @@ namespace ColonyCast.CustomEvents
             Scribe_Values.Look(ref removeConditionTag, "removeConditionTag", "");
             Scribe_Values.Look(ref endLetterTitle, "endLetterTitle", "");
             Scribe_Values.Look(ref endLetterText, "endLetterText", "");
+            Scribe_Values.Look(ref pointsPrice, "pointsPrice", 0);
+            Scribe_Values.Look(ref pointsUseMultiplier, "pointsUseMultiplier", false);
+            Scribe_Values.Look(ref pointsMultiplier, "pointsMultiplier", 1f);
+            Scribe_Values.Look(ref linkedRewardId, "linkedRewardId", "");
+            Scribe_Values.Look(ref pointsEnabled, "pointsEnabled", true);
             Scribe_Collections.Look(ref steps, "steps", LookMode.Deep);
             if (string.IsNullOrEmpty(id)) id = Guid.NewGuid().ToString("N").Substring(0, 8);
             if (steps == null) steps = new List<CustomEventStep>();

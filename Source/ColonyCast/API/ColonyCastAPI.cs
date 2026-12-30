@@ -483,5 +483,72 @@ namespace ColonyCast
             });
             if (!ok) Log.Warning("Failed to provide Loyalty Config to server.");
         }
+
+        public static ChannelPointsStatusResponse GetChannelPointsStatus()
+        {
+            return Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Get, "mod/channel-points/status"))
+                {
+                    return await SendJsonAsync<ChannelPointsStatusResponse>(request).ConfigureAwait(false);
+                }
+            });
+        }
+
+        public static ChannelPointRewardResponse UpsertChannelPointReward(string rewardId, string actionHash, string title, string prompt, int cost, bool isEnabled)
+        {
+            return Run(async () =>
+            {
+                using (var request = AuthedRequest(HttpMethod.Post, "mod/channel-points/reward"))
+                {
+                    request.Content = JsonBody(new ChannelPointRewardPayload
+                    {
+                        rewardId = rewardId,
+                        actionHash = actionHash,
+                        title = title,
+                        prompt = prompt,
+                        cost = cost,
+                        isEnabled = isEnabled
+                    });
+                    return await SendJsonAsync<ChannelPointRewardResponse>(request).ConfigureAwait(false);
+                }
+            });
+        }
+
+        public static bool DeleteChannelPointReward(string rewardId, string title)
+        {
+            return Run(async () =>
+            {
+                string q = $"mod/channel-points/reward?rewardId={Uri.EscapeDataString(rewardId ?? "")}&title={Uri.EscapeDataString(title ?? "")}";
+                using (var request = AuthedRequest(HttpMethod.Delete, q))
+                {
+                    return await SendAsync(request).ConfigureAwait(false);
+                }
+            });
+        }
+    }
+
+    public class ChannelPointsStatusResponse
+    {
+        public bool connected { get; set; }
+        public bool hasManageScope { get; set; }
+        public bool eventsubEnabled { get; set; }
+    }
+
+    public class ChannelPointRewardPayload
+    {
+        public string rewardId { get; set; }
+        public string actionHash { get; set; }
+        public string title { get; set; }
+        public string prompt { get; set; }
+        public int cost { get; set; }
+        public bool isEnabled { get; set; }
+    }
+
+    public class ChannelPointRewardResponse
+    {
+        public string rewardId { get; set; }
+        public int cost { get; set; }
+        public bool isEnabled { get; set; }
     }
 }

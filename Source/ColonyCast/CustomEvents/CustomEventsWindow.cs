@@ -60,6 +60,21 @@ namespace ColonyCast.CustomEvents
                 }).ToList();
                 if (opts.Count > 0)
                     ColonyCastAPI.PostUpdatedCommandOptions(new CommandOptionList { commandOptions = opts });
+
+                // Auto-sync any already linked Twitch Channel Points rewards
+                foreach (var ev in workingEvents)
+                {
+                    if (ev == null || string.IsNullOrEmpty(ev.linkedRewardId)) continue;
+                    var res = ColonyCastAPI.UpsertChannelPointReward(
+                        ev.linkedRewardId,
+                        ev.ActionHash,
+                        ev.name,
+                        ev.description,
+                        ev.EffectivePointsCost(),
+                        ev.pointsEnabled && ev.storeEnabled);
+                    if (res != null && !string.IsNullOrEmpty(res.rewardId))
+                        ev.linkedRewardId = res.rewardId;
+                }
             }
         }
 
@@ -192,7 +207,55 @@ namespace ColonyCast.CustomEvents
             Widgets.Label(new Rect(496f, y + 3f, 70f, 22f), "Global CD:");
             IntField(new Rect(568f, y, 60f, 24f), ev.id + "_gcd", ref gCd, 0);
             ev.globalCooldownMs = gCd * 1000;
-            y += 38f;
+            y += 32f;
+
+            // Channel Points row
+            bool hasReward = !string.IsNullOrEmpty(ev.linkedRewardId);
+            Widgets.Label(new Rect(0f, y + 3f, 96f, 22f), "Channel Pts:");
+            if (Widgets.ButtonText(new Rect(98f, y, 86f, 24f), ev.pointsUseMultiplier ? "Mode: ×N" : "Mode: Pts"))
+                ev.pointsUseMultiplier = !ev.pointsUseMultiplier;
+            if (ev.pointsUseMultiplier)
+                FloatField(new Rect(190f, y, 56f, 24f), ev.id + "_pmul", ref ev.pointsMultiplier);
+            else
+                IntField(new Rect(190f, y, 64f, 24f), ev.id + "_ppr", ref ev.pointsPrice, 0);
+            int effPts = ev.EffectivePointsCost();
+            GUI.color = new Color(0.65f, 0.90f, 0.70f);
+            Widgets.Label(new Rect(260f, y + 3f, 92f, 22f), $"→ {effPts} pts");
+            GUI.color = Color.white;
+
+            if (!hasReward)
+            {
+                if (Widgets.ButtonText(new Rect(358f, y, 108f, 24f), "Create reward"))
+                {
+                    var res = ColonyCastAPI.UpsertChannelPointReward(null, ev.ActionHash, ev.name, ev.description, effPts, ev.pointsEnabled);
+                    if (res != null && !string.IsNullOrEmpty(res.rewardId))
+                    {
+                        ev.linkedRewardId = res.rewardId;
+                        SaveAndSync();
+                        Messages.Message($"Created Twitch reward for '{ev.name}' ({res.cost} pts).", MessageTypeDefOf.PositiveEvent, false);
+                    }
+                    else
+                    {
+                        Messages.Message("Failed to create Twitch reward. Connect Channel Points with manage scope first.", MessageTypeDefOf.RejectInput, false);
+                    }
+                }
+            }
+            else
+            {
+                if (Widgets.ButtonText(new Rect(358f, y, 86f, 24f), ev.pointsEnabled ? "Pts: ON" : "Pts: OFF"))
+                {
+                    ev.pointsEnabled = !ev.pointsEnabled;
+                    ColonyCastAPI.UpsertChannelPointReward(ev.linkedRewardId, ev.ActionHash, ev.name, ev.description, effPts, ev.pointsEnabled);
+                }
+                if (Widgets.ButtonText(new Rect(450f, y, 108f, 24f), "Delete reward"))
+                {
+                    ColonyCastAPI.DeleteChannelPointReward(ev.linkedRewardId, ev.name);
+                    ev.linkedRewardId = "";
+                    SaveAndSync();
+                }
+            }
+            y += 34f;
+
             GUI.color = new Color(1f, 1f, 1f, 0.22f);
             Widgets.DrawLineHorizontal(0f, y, contentW);
             GUI.color = Color.white;
@@ -612,6 +675,9 @@ namespace ColonyCast.CustomEvents
             bool hasSel = selectedIndex >= 0 && selectedIndex < workingEvents.Count;
             if (hasSel && Widgets.ButtonText(new Rect(x, rect.y, 82f, 28f), "Delete"))
             {
+                var removed = workingEvents[selectedIndex];
+                if (!string.IsNullOrEmpty(removed.linkedRewardId))
+                    ColonyCastAPI.DeleteChannelPointReward(removed.linkedRewardId, removed.name);
                 workingEvents.RemoveAt(selectedIndex);
                 selectedIndex = workingEvents.Count > 0 ? Math.Min(selectedIndex, workingEvents.Count - 1) : -1;
             }
@@ -620,6 +686,7 @@ namespace ColonyCast.CustomEvents
             {
                 var dup = workingEvents[selectedIndex].Clone();
                 dup.id = Guid.NewGuid().ToString("N").Substring(0, 8);
+                dup.linkedRewardId = ""; // copy starts unlinked so it won't overwrite the original Twitch reward
                 dup.name += " (copy)";
                 workingEvents.Add(dup);
                 selectedIndex = workingEvents.Count - 1;
