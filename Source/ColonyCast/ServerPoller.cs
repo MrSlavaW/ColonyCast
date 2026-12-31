@@ -145,6 +145,12 @@ namespace ColonyCast
                     if (action.IsDrop)
                     {
                         bool isPoll = command.boughtBy == "Poll";
+                        int unitPrice = action.CostSilverStore;
+                        if (ColonyCastSettings.storedOptions != null)
+                        {
+                            var opt = ColonyCastSettings.storedOptions.FirstOrDefault(o => o != null && o.actionHash == command.actionHash);
+                            if (opt != null && opt.costSilverStore >= 0) unitPrice = opt.costSilverStore;
+                        }
                         var drop = new PendingDrop
                         {
                             id = Guid.NewGuid().ToString("N"),
@@ -155,7 +161,7 @@ namespace ColonyCast
                             boughtBy = command.boughtBy,
                             buyerKey = isPoll ? null : command.buyerKey,
                             amount = command.amount,
-                            refundSilver = isPoll ? 0 : action.CostSilverStore * command.amount,
+                            refundSilver = isPoll ? 0 : unitPrice * command.amount,
                             limitUnits = isPoll || ColonyCastSettings.purchaseLimitMode == "off" ? 0 : (ColonyCastSettings.purchaseLimitMode == "drop" ? 1 : command.amount),
                             receivedTicks = DateTime.UtcNow.Ticks
                         };
