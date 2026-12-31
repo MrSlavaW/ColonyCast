@@ -26,13 +26,35 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || (
     return fetch(window.COLONYCAST_EBS_BASE + path, options);
   }
 
+  function updateIdShareBtn(hasUserId) {
+    var btn = el('idShareBtn');
+    if (!btn) return;
+    var canRequest = typeof Twitch !== 'undefined' && Twitch.ext && Twitch.ext.actions && typeof Twitch.ext.actions.requestIdShare === 'function';
+    var linked = !!hasUserId;
+    try { if (Twitch.ext.viewer && Twitch.ext.viewer.isLinked) linked = true; } catch (e) {}
+    btn.hidden = !canRequest || linked;
+  }
+
+  var idBtn = el('idShareBtn');
+  if (idBtn) {
+    idBtn.addEventListener('click', function () {
+      try {
+        if (Twitch && Twitch.ext && Twitch.ext.actions && typeof Twitch.ext.actions.requestIdShare === 'function') {
+          Twitch.ext.actions.requestIdShare();
+        }
+      } catch (e) { console.log('[ColonyCast] requestIdShare failed:', e); }
+    });
+  }
+
   function refreshWhoAmI() {
     if (!state.token) return;
     authFetch('/twitch/whoami')
       .then(function (r) { return r.ok ? r.json() : Promise.reject(new Error('EBS HTTP ' + r.status)); })
       .then(function (data) {
         state.userId = data.opaque_user_id || data.user_id;
+        state.realUserId = data.user_id || null;
         state.role = data.role;
+        updateIdShareBtn(data.user_id);
         setStatus('Connected to ColonyCast backend (role: ' + state.role + ')', true);
         if (el('whoami')) el('whoami').textContent = JSON.stringify(data, null, 2);
       })
@@ -56,6 +78,7 @@ window.COLONYCAST_EBS_BASE = window.COLONYCAST_EBS_BASE || (
     try {
       var v = Twitch.ext.viewer;
       if (v && v.login) state.displayName = v.login;
+      updateIdShareBtn(v && v.isLinked);
     } catch (e) { /* viewer identity may be unavailable without Identity Link */ }
   }
 
