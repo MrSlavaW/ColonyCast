@@ -678,7 +678,8 @@ app.MapPost("/mod/channel-points/reward", async (HttpRequest req) =>
         ["title"] = body.title.Length > 45 ? body.title[..45] : body.title,
         ["cost"] = cost,
         ["prompt"] = string.IsNullOrEmpty(body.prompt) ? null : (body.prompt.Length > 200 ? body.prompt[..200] : body.prompt),
-        ["is_enabled"] = body.isEnabled
+        ["is_enabled"] = body.isEnabled,
+        ["should_redemptions_skip_request_queue"] = true
     };
 
     HttpResponseMessage resp;
