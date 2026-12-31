@@ -219,6 +219,18 @@ namespace ColonyCast
                         viewerOptions.Add(new FloatMenuOption(label, () => { grantViewerKey = capKey; grantViewerLabel = label; }));
                     }
                 }
+                var known = ColonyCastAPI.GetViewers();
+                if (known != null)
+                {
+                    foreach (var v in known)
+                    {
+                        string key = !string.IsNullOrEmpty(v.opaqueId) ? v.opaqueId : (!string.IsNullOrEmpty(v.userId) ? "U" + v.userId : "");
+                        if (string.IsNullOrEmpty(key) || !seenNorm.Add(NormalizeViewerId(key))) continue;
+                        string label = !string.IsNullOrEmpty(v.displayName) ? $"{v.displayName} ({key})" : key;
+                        string capKey = key;
+                        viewerOptions.Add(new FloatMenuOption(label, () => { grantViewerKey = capKey; grantViewerLabel = label; }));
+                    }
+                }
                 if (seenNorm.Count > 0)
                     opts.Add(new FloatMenuOption($"All viewers ({seenNorm.Count})", () => { grantViewerKey = "__ALL__"; grantViewerLabel = $"All viewers ({seenNorm.Count})"; }));
                 opts.AddRange(viewerOptions);
@@ -248,6 +260,15 @@ namespace ColonyCast
                             if (string.IsNullOrEmpty(kv.Key)) continue;
                             string norm = NormalizeViewerId(kv.Key);
                             if (!uniqueTargets.ContainsKey(norm)) uniqueTargets[norm] = kv.Key;
+                        }
+                    var known = ColonyCastAPI.GetViewers();
+                    if (known != null)
+                        foreach (var v in known)
+                        {
+                            string key = !string.IsNullOrEmpty(v.opaqueId) ? v.opaqueId : (!string.IsNullOrEmpty(v.userId) ? "U" + v.userId : "");
+                            if (string.IsNullOrEmpty(key)) continue;
+                            string norm = NormalizeViewerId(key);
+                            if (!uniqueTargets.ContainsKey(norm)) uniqueTargets[norm] = key;
                         }
                     int okCount = 0;
                     foreach (var key in uniqueTargets.Values)

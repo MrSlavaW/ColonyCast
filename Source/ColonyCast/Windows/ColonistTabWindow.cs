@@ -22,6 +22,7 @@ namespace ColonyCast
         private Section section = Section.Colonists;
         private Vector2 scrollPos = Vector2.zero;
         private Vector2 settingsScrollPos = Vector2.zero;
+        private Vector2 knownViewersScrollPos = Vector2.zero;
         private string selectedThingId;
         private string raffleFeedbackThingId;
         private string raffleFeedbackText;
@@ -388,19 +389,27 @@ namespace ColonyCast
 
                 if (knownViewers != null && knownViewers.Count > 0)
                 {
-                    Widgets.Label(new Rect(x0, y, inRect.width, 20f), "Known viewers (click to fill):");
+                    Widgets.Label(new Rect(x0, y, inRect.width, 20f), $"Known viewers ({knownViewers.Count}, click to fill):");
                     y += 22f;
-                    int shownCount = 0;
+                    float rowH = 27f;
+                    float totalH = knownViewers.Count * rowH;
+                    float maxH = Mathf.Clamp(inRect.yMax - y - 90f, 60f, 180f);
+                    float viewH = Mathf.Min(totalH, maxH);
+                    var outerRect = new Rect(x0, y, inRect.width, viewH);
+                    float innerW = totalH > viewH ? inRect.width - 18f : inRect.width;
+                    var innerRect = new Rect(0f, 0f, innerW, totalH);
+                    Widgets.BeginScrollView(outerRect, ref knownViewersScrollPos, innerRect);
+                    float ry = 0f;
                     foreach (var v in knownViewers)
                     {
-                        if (shownCount >= 6) break;
-                        if (Widgets.ButtonText(new Rect(x0, y, inRect.width, 24f), v.Label()))
+                        if (Widgets.ButtonText(new Rect(0f, ry, innerW, 24f), v.Label()))
                         {
                             rebindText = !string.IsNullOrEmpty(v.displayName) ? v.displayName : (v.userId ?? v.opaqueId ?? "");
                         }
-                        y += 27f;
-                        shownCount++;
+                        ry += rowH;
                     }
+                    Widgets.EndScrollView();
+                    y += viewH + 6f;
                 }
                 else
                 {

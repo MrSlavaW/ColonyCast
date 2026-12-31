@@ -26,7 +26,8 @@ namespace ColonyCast
                 Log.Message("Initialising Server");
                 Log.Message($"ColonyCast: serverUrl='{ColonyCastSettings.serverUrl}', secretLoaded={ColonyCastSettings.secret?.Length ?? 0} chars");
 
-                var authed = ColonyCastAPI.AuthSecret(ColonyCastSettings.secret, out string Token);
+                string colonyId = Current.Game != null ? ColonistRegistryComponent.Get()?.colonyId : null;
+                var authed = ColonyCastAPI.AuthSecret(ColonyCastSettings.secret, out string Token, colonyId);
                 if (!authed)
                 {
                     Log.Error("Unable to Connect to ColonyCast server.");
