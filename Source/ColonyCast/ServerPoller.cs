@@ -169,8 +169,10 @@ namespace ColonyCast
                         string who = isPoll
                             ? "Your Twitch viewers"
                             : $"<color=#9147ff>{command.boughtBy}</color>";
+                        string dropsKey = DefDatabase<KeyBindingDef>.GetNamed("ColonyCast_OpenDrops", false)?.MainKeyLabel;
+                        string dropsHint = !string.IsNullOrEmpty(dropsKey) ? $"open Drops ({dropsKey})" : "open Drops";
                         AlertManager.PendingDropNotification(
-                            $"{who} gifted you {action.Name} x{command.amount}. It awaits placement — open Drops (PageDown).");
+                            $"{who} gifted you {action.Name} x{command.amount}. It awaits placement — {dropsHint}.");
                     }
                     else
                     {
