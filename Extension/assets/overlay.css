@@ -42,6 +42,7 @@ button { font-family: var(--cc-font); }
   padding: 12px 14px; font-size: 15px; font-weight: 700; letter-spacing: .2px;
   border-bottom: 1px solid var(--cc-border-soft);
   background: rgba(255,255,255,.02);
+  user-select: none;
 }
 .balance { color: var(--cc-gold); font-weight: 700; font-size: 14px; }
 
@@ -79,6 +80,7 @@ button { font-family: var(--cc-font); }
   display: flex; align-items: center; justify-content: flex-end; gap: 4px;
   border-top: 1px solid var(--cc-border-soft); padding: 8px;
   background: rgba(5, 9, 16, .55);
+  user-select: none;
 }
 .tab {
   background: transparent; color: var(--cc-muted); border: 0; border-radius: 999px;

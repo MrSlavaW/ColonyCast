@@ -46,6 +46,14 @@
   toggleBtn.addEventListener('click', function () {
     if (win.hidden) openWindow(); else closeWindow();
   });
+  win.addEventListener('dblclick', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  toggleBtn.addEventListener('dblclick', function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  });
   function showTab(which) {
     var votes = which === 'votes';
     var storeTab = which === 'store';
