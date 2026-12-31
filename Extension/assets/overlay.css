@@ -2,6 +2,7 @@
    Toggle tile + window with Votes/Store tabs, grouped item grid. */
 html, body {
   margin: 0; padding: 0; background: transparent; overflow: hidden;
+  color-scheme: normal;
   font-family: var(--cc-font); color: var(--cc-text);
 }
 button { font-family: var(--cc-font); }
@@ -25,6 +26,7 @@ button { font-family: var(--cc-font); }
 
 .window, .window * { box-sizing: border-box; }
 .window {
+  color-scheme: dark;
   width: min(560px, calc(100vw - 24px));
   max-height: min(640px, calc(100vh - 130px));
   display: flex; flex-direction: column;
